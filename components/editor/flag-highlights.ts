@@ -37,7 +37,7 @@ function build(doc: Parameters<typeof DecorationSet.create>[0], highlights: High
           },
           { flagId: h.id },
         ),
-        Decoration.widget(h.to, marker, { side: 1, key: `${h.id}-${active}-${Boolean(h.closed)}`, flagId: h.id }),
+        Decoration.widget(h.to, marker, { side: 1, key: `${h.id}-${h.number}-${h.severity}-${active}-${Boolean(h.closed)}`, flagId: h.id }),
       ]
     })
   return DecorationSet.create(doc, decorations)
