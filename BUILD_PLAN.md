@@ -36,7 +36,7 @@ Settings stays deliberately minimal; it isn't the focus.
 | # | Step | Done when | Status |
 |---|---|---|---|
 | 1 | **Foundation** | Next.js app, UI stack, Supabase helpers, CI; local database with all tables, RLS, storage, seed, pgTAP tests | ✅ Done |
-| 2 | **Auth + app shell** | Sign in, accept invite, sidebar, home by role, light `/settings` (invite by copyable link, add existing users to a workspace, members), typed Supabase clients. **First deploy to Vercel** with the cloud database migrated and evaluator logins created. | 🟡 Built and checked locally; deploy next |
+| 2 | **Auth + app shell** | Sign in, accept invite, sidebar, home by role, light `/settings` (invite by copyable link, add existing users to a workspace, members), typed Supabase clients. **First deploy to Vercel** with the cloud database migrated and evaluator logins created. | ✅ Done — live at https://adboard-self.vercel.app |
 | 3 | **Submit (rich text only)** | New-submission modal, Tiptap draft editor with autosave, Submit → v1 → In Review | |
 | 4 | **Rule engine + check pipeline** | Rule catalog + product terms config, Stage 1 rules, flags panel with highlights, risk score refreshed | |
 | 5 | **Review** | Queue views, claim / assign, confirm / dismiss / add flag, comment threads, request changes / approve / reject, activity history | |
@@ -75,7 +75,8 @@ Review loop (from the design, supported by the database): **Start next review** 
 - **Approval** is blocked by the database while flags are open / confirmed or a check on the version is pending / running. A failed check doesn't block.
 - **Product and channel** can only change in draft or changes requested; content type never changes.
 - **Invite acceptance** lives under `/auth/` so it's reachable before sign-in. The database creates the profile and membership when the invited user confirms.
-- **Cloud auth settings:** `supabase/config.jsonc` only configures the local stack. In the cloud project, set the same by hand (or `supabase config push`): sign-ups off, minimum password length 12, email OTP / link expiry 86400 seconds (24 hours), site URL and redirect URLs for the Vercel domains.
+- **Cloud auth settings:** `supabase/config.jsonc` only configures the local stack; don't `supabase config push` it to the cloud (it would copy local-only settings such as email confirmations off). The cloud project has sign-ups off, minimum password length 12, link expiry 86400 seconds (24 hours), site URL `https://adboard-self.vercel.app`, and redirect URLs for production and `adboard-*-donpham7.vercel.app` previews. Change these one at a time with a config file that declares only those settings.
+- **Deploys:** Vercel builds every push (`main` → production, other branches → previews). Push migrations with `supabase db push --remote` **before** pushing code that needs them.
 - **Never push `seed.sql` to the cloud project** (no `--include-seed`): its test accounts use a password that's in this public repo.
 - **Local ports:** this project's Supabase runs on 54421–54424 (another local stack holds the defaults). Take `.env.local` values from `supabase status`.
 - **Env var name:** the app uses `NEXT_PUBLIC_SUPABASE_ANON_KEY`; Supabase's newer guide calls it `..._PUBLISHABLE_KEY`. Renaming touches `lib/supabase/env.ts` and `.env.example`.
