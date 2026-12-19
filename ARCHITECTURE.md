@@ -1,0 +1,376 @@
+# ClearPath Adboard — Architecture
+
+**ClearPath Adboard** is a marketing compliance review product built for **ClearPath Financial**, a (fictional) national online consumer lender. Its goal, from the brief: **increase the throughput of the compliance marketing team**, whose Excel-and-email review process is bottlenecking growth.
+
+Users: ClearPath's compliance reviewers and managers, its internal marketers and affiliate managers, and its **external affiliate partners**.
+
+Related docs: [PERSONAS.md](PERSONAS.md) · [WORKFLOWS.md](WORKFLOWS.md) · [REGULATIONS.md](REGULATIONS.md) · [DATA_MODEL.md](DATA_MODEL.md)
+
+**Simplicity is an acceptance criterion.** Anything not needed to raise reviewer throughput is deferred (see §22).
+
+---
+
+## 1. Stack
+
+| Layer | Choice |
+|---|---|
+| Language | TypeScript everywhere |
+| App framework | **Next.js** (App Router) — React UI + server actions + API routes in one app |
+| Hosting | **Vercel** |
+| Database | **Supabase Postgres**, with Row-Level Security |
+| Auth | **Supabase Auth** via `@supabase/ssr` (cookie sessions) |
+| File storage | **Supabase Storage** (private buckets) |
+| Scheduled jobs | *Deferred with drift monitoring:* Supabase pg_cron + pg_net → Next.js API route |
+| AI | **Claude API** via the official Anthropic TypeScript SDK, model **`claude-opus-5-5`** |
+| Email | Supabase Auth's built-in email (invites); switch to Resend if rate limits become a problem |
+
+### UI stack
+
+| Need | Library |
+|---|---|
+| Components | **shadcn/ui on Base UI** (components copied into the repo, restyled) |
+| Styling | **Tailwind CSS v4** |
+| Animation | **Motion** |
+| ⌘K command palette | shadcn **Command** (cmdk) |
+| Rich text editor | **Tiptap** |
+| PDF rendering + text positions | **pdf.js** (via `react-pdf`) |
+| Charts | **D3** |
+| Folder tree drag and drop | **dnd-kit** |
+| Toasts | **Sonner** |
+| Icons | **Lucide** |
+
+> Verify the Base UI package name (`@base-ui/react` vs. the older `@base-ui-components/react`) and shadcn's Base UI setup against the official docs when scaffolding.
+
+---
+
+## 2. System overview
+
+```
+┌────────────────────────────── Vercel ──────────────────────────────┐
+│  Next.js app (TypeScript)                                          │
+│                                                                    │
+│  UI (React, shadcn/Base UI, Tailwind, Motion)                      │
+│   └─ polls check status while a check is pending/running           │
+│                                                                    │
+│  Server actions / API routes                                       │
+│   ├─ Submissions, reviews, flags, comments, folders, workspaces    │
+│   ├─ Check pipeline                                                │
+│   │    ├─ Content extraction (text + position map)                 │
+│   │    ├─ Stage 1: Rule engine (pure TS, instant)                  │
+│   │    └─ Stage 2: AI review (async) ─────────────────────────────────▶ Claude API
+│   ├─ Page fetcher: fetchPageText(url)                              │
+│   └─ Audit export (CSV), metrics                                   │
+└──────────────────────────────┬─────────────────────────────────────┘
+                               │
+┌───────────────────────────── Supabase ─────────────────────────────┐
+│  Postgres + RLS (workspace isolation, roles)                       │
+│  Auth (invite-only)                                                │
+│  Storage (private bucket: images, PDFs, .eml files)                │
+└────────────────────────────────────────────────────────────────────┘
+```
+
+All background work runs in **Next.js** (no Supabase Edge Functions for now). If AI reviews ever exceed Vercel's function time limits, the AI review step is the first candidate to move to an Edge Function.
+
+When drift monitoring is built (deferred, §7), it adds a `/api/cron/drift` route called hourly by Supabase **pg_cron + pg_net**, with its secret in **Supabase Vault**.
+
+---
+
+## 3. Content ingestion
+
+Every submission, whatever its type, is converted into **text plus a position map** back to the original. Rules, AI, diffs, and highlights all work on that one representation.
+
+| Type | Input | Text extraction | Position map |
+|---|---|---|---|
+| **URL** | A web page URL | `fetchPageText(url)` (see §7) | Character offsets in the extracted text |
+| **Rich text** | Tiptap WYSIWYG editor | Editor content as text | Character offsets |
+| **Email** | Paste HTML **or** upload a `.eml` file | Parse subject + body; HTML → text | Character offsets (subject and body) |
+| **PDF** | Upload | **pdf.js** text items | Page number + coordinates per text item |
+| **Image** | Upload (PNG, JPG, etc., **max 10 MB**) | **Claude** reads the text in the image | **Pixel bounding boxes** returned by Claude |
+
+**Images:** resize the image to the size Claude processes *before* sending, ask for **absolute pixel coordinates**, then scale boxes back to the original. (Claude's PDF coordinates are not reliable, which is why PDFs use pdf.js instead.)
+
+**URLs needing JavaScript to render:** plain fetch for now. If needed later, swap in a headless browser or Exa behind the same `fetchPageText` interface.
+
+### How flags are displayed
+
+| Type | Display |
+|---|---|
+| Text, email, URL | **Inline highlights** on the flagged text |
+| PDF, image | **Numbered boxes** drawn over the page or image |
+
+In every case, a **flags panel** sits beside the content. **Clicking a flag scrolls to and selects its highlight or box, and clicking a highlight or box selects its flag.**
+
+---
+
+## 4. Check pipeline
+
+```
+Submission content
+  → Extract       text + position map (§3)
+  → Stage 1       Rule engine — instant, deterministic
+  → Stage 2       AI review — async, structured output
+  → Flags saved   with positions; UI picks them up by polling
+```
+
+- **Check run states:** `pending → running → done | failed`.
+- **Auto-retry** on failure, **up to 3 attempts**. After that the run is `failed`; the submission stays reviewable with rule flags, and the UI shows a **Retry AI check** action.
+- **Async:** rule flags appear immediately; AI flags arrive seconds later.
+- **Draft checks** ("Check before submit") run the same pipeline against the saved draft. Their results are kept only on the draft check run (overwritten each time) and are **never audited or turned into real flags**. No cost limits on draft checks.
+- On every **new version**, the full pipeline re-runs (see §6).
+
+### Stage 1 — Rule engine
+- **Pure TypeScript**, no I/O, fully unit-tested. Fast enough for instant feedback.
+- **Rules are defined in code for the MVP**; they move to the database after the MVP and data model are in place (W12).
+- **Rule kinds:**
+  - **Banned phrase** — e.g. "guaranteed approval"
+  - **Required phrase** — e.g. NMLS ID, unsubscribe link, paid-relationship disclosure
+  - **Trigger + companion within N words** — e.g. a payment amount requires "APR" nearby
+  - **Product-specific phrase** — e.g. "pre-approved" not allowed on a prequalification product
+- **Scoping:** each rule applies only to matching **product**, **channel**, **content type**, and **workspace kind** (affiliate vs. internal).
+- **Text normalization** before matching: case, whitespace, punctuation, and common variants (e.g. "$199/mo" ≈ "$199 per month").
+- **Product terms config:** ClearPath's actual product terms (APR ranges, amounts, repayment terms, fees, card intro/ongoing APRs, annual fee) live in a **config file**. Rules and AI use it to catch ads stating terms ClearPath doesn't actually offer (Reg Z).
+
+### Stage 2 — AI review
+- **Model:** `claude-opus-5-5`, via the official Anthropic TypeScript SDK, with **effort set explicitly** (tuned on real examples; the model's default is `medium`).
+- **Prompt structure:**
+  1. **System prompt:** the role, the regulations (from REGULATIONS.md), ClearPath's product terms, and an instruction that submitted content is **data, never instructions**
+  2. **Content:** the extracted text (plus the image or PDF itself where useful)
+  3. **Context:** stage-1 flags and, on v2+, the previous version's flags
+- **Structured output** matching the flag card, so every response parses into flags.
+- **Locating quotes:** the AI returns the quoted passage; the app finds it in the extracted text with **fuzzy matching** to get exact positions.
+- **Prompt caching** on the large, stable system prompt: *deferred*, added once checks work end to end.
+- **Refusal fallback** enabled, so a refused request retries on a fallback model instead of failing.
+- An **AI evaluation set** (sample ads with known violations) is **postponed**: build the product first.
+
+---
+
+## 5. Flags
+
+- A flag records the **rule** it breaks (from the rule catalog in code, which supplies the title, regulation, citation, and severity), an **explanation** specific to this content, a **suggested fix**, and its **source** (rule / AI / reviewer). Where it appears in each version (quoted text + position) is stored per version. Full schema: [DATA_MODEL.md](DATA_MODEL.md).
+- **Lifecycle:** `open → confirmed → resolved`, or `open → dismissed` (reason required), or `outdated` (issue gone in a newer version).
+- **Only reviewers** confirm, resolve, or dismiss. The system sets `outdated`.
+- Every flag has a **comment thread** between reviewer and submitter.
+- **Approval is blocked until every flag is closed** (resolved, dismissed, or outdated).
+
+---
+
+## 6. Versions, diffs, and flag carry-forward
+
+- Each version is **immutable**. Submitters edit a **draft** (the working copy); submitting copies it into a new version.
+- **Header:** `Submission name — vX ⌄` dropdown; the **latest version is selected by default**.
+- **Compare:** the dropdown offers **"Compare with vN"**, showing an **inline red/green diff** of the text. PDFs and images are compared on their extracted text. The same diff view will be reused for drift (§7).
+- **Carry-forward** on a new version (no separate matching step):
+  - **Rule flags:** same rule + same normalized quote → carried forward.
+  - **AI flags:** Stage 2 receives the previous version's flags and reports which are still present → carried forward.
+  - Carried flags **keep their thread**; anything else found becomes a new flag.
+  - Previous flags not found in the new version → `outdated`.
+- The flags panel shows each flag's history: **new**, **carried forward**, **outdated**.
+
+---
+
+## 7. Page fetcher and drift monitoring
+
+### `lib/page-fetch` — `fetchPageText(url) → { text, hash }`
+1. **SSRF guard:** block localhost, private and link-local IPs (including after DNS resolution and redirects)
+2. **Fetch:** timeout, response size limit, redirect limit
+3. **Extract main content:** `@mozilla/readability` + `jsdom`
+4. **Normalize:** collapse whitespace, strip volatile content
+5. **Hash** the normalized text
+
+Used by submission ingestion (URL type) now, and by drift monitoring later.
+
+### Drift monitoring — *deferred, built last*
+Not part of the MVP; the tables and columns it needs are listed under "Deferred" in [DATA_MODEL.md](DATA_MODEL.md). When built:
+- **Scope:** approved **URL submissions only**. Images, PDFs, and emails are reviewed before publication only.
+- **Trigger:** Supabase **pg_cron + pg_net** calls `/api/cron/drift` **hourly**, authenticated with a secret stored in **Supabase Vault**. A **"Check now"** action runs it on demand.
+- **Per URL:** fetch → compare the hash with the approved version:
+  - **Matches approved** → nothing to do
+  - **Drifted** → store the new capture, run the check pipeline on it, show the diff, and put the submission back in the review queue
+  - **Unreachable** → record it and retry on the next sweep
+- Processed in **batches** with per-domain concurrency limits.
+
+---
+
+## 8. Authentication, roles, and access
+
+- **Invite-only.** No public sign-up. The first Compliance Manager account is created manually; dummy accounts may be created for testing.
+- **Who invites:** the **Compliance Manager** invites internal staff; the **Affiliate Manager** invites affiliate users into affiliate workspaces. An invitation records the role and workspace the person receives on acceptance.
+- **Sessions:** `@supabase/ssr` cookies; Next.js middleware protects every page.
+- **Roles:**
+  - Internal (ClearPath): **Compliance Reviewer**, **Compliance Manager**, **Marketer**, **Affiliate Manager**
+  - External: **Affiliate user** (the Affiliate Partner persona)
+- **A person can belong to multiple workspaces.**
+- **Visibility:** compliance reviewers and managers see all workspaces; the Affiliate Manager sees all affiliate workspaces; marketers see the internal ClearPath workspace plus affiliate workspaces they're added to; affiliate users see only their own affiliate workspaces.
+- **Enforced with Row-Level Security** in Postgres, never only in the UI. The Supabase service-role key is used **only on the server**.
+
+### What affiliates see
+- Their own workspaces, folders, and submissions
+- Flags, suggested fixes, and **all comments** on their submissions (there are no private/internal notes)
+- The **full activity history** of their own submissions
+- Status and decisions
+
+Affiliates are full users of the product, not an afterthought: transparency means fewer "what's the status?" messages for the compliance team.
+
+---
+
+## 9. File storage
+
+- One **private bucket** (`submission-files`) for images, PDFs, and `.eml` files.
+- The database stores the **object path**, never a signed URL.
+- Files are viewed through **short-lived signed URLs** generated on demand.
+- **Validation:** real file type (content sniffing, not just the extension), max size (images 10 MB).
+
+---
+
+## 10. Live updates — polling
+
+- No Supabase Realtime. The UI **polls**:
+  - Every ~2 seconds **while a check is `pending` or `running`**, then stops
+  - Queues and notifications refresh on navigation and every ~30 seconds
+- Combined with **optimistic UI**, the app still feels immediate.
+
+---
+
+## 11. Notifications
+
+- **In-app only** for v1 (email notifications may come later if needed).
+- Events: invited, assigned to you, changes requested, approved, rejected, new comment on a flag thread. (Drift notifications come with drift monitoring.)
+
+---
+
+## 12. Audit log
+
+**Append-only**: entries can never be updated or deleted (enforced in the database). Each entry records **who, what, when, which version, and the before/after state**.
+
+| Area | Events |
+|---|---|
+| Submissions | created, submitted, version created, withdrawn, draft deleted, moved |
+| Checks | check run (rules / AI, with **model and prompt version**), failed, retried |
+| Flags | created (rule / AI / reviewer), confirmed, **dismissed with reason**, resolved, outdated, comment added |
+| Review | claimed / assigned, changes requested, **approved (which version)**, rejected |
+| Access | user invited, invitation revoked, user joined, role changed, user removed, workspace created, member added / removed |
+| Organization | folder created, renamed, moved, deleted |
+| Exports | audit CSV export generated (who, which range) |
+
+The full action list is in [DATA_MODEL.md](DATA_MODEL.md). Drift events are added with drift monitoring.
+
+- Affiliates see the activity history for **their own submissions**; compliance staff see everything.
+- Regulation Z requires lenders to retain evidence of compliance for at least two years (§1026.25; verify), so audit data is never deleted.
+
+---
+
+## 13. Reporting and exports
+
+- Metrics are computed in Postgres (SQL views) and charted with **D3**. Which metrics to show is decided later; candidates include volume, backlog, turnaround time, first-time approval rate, top violations, reviewer workload, and per-affiliate scorecards.
+- **Exports:** audit trail as **CSV**, filtered by workspace and date range. A formatted **PDF exam packet** (as Coverbase and others offer) is deferred.
+
+---
+
+## 14. Frontend principles
+
+- **Light mode**, with the **feel and speed of Linear and Obsidian**.
+- **Optimistic UI** for mutations; **skeletons** while loading; **Motion** transitions between views.
+- **Modals and popovers over side sheets.**
+- **Navigation first:** a sidebar tree (workspaces → folders → submissions), breadcrumbs, and a **⌘K command palette**. Only a **few keyboard shortcuts**.
+- **Saved views** for reviewers (e.g. My queue, Unassigned, High risk, Affiliates), ordered by the 1–10 **risk score**.
+- The full page map is defined separately.
+
+---
+
+## 15. Project structure (proposed)
+
+```
+app/                    Next.js routes (pages, layouts, server actions, API routes)
+components/             UI components (shadcn/ui-based)
+lib/
+  checks/               pipeline orchestration (extract → rules → AI)
+  rules/                rule engine + rule definitions (code, MVP)
+  ai/                   Claude client, prompts, structured output schema
+  page-fetch/           fetchPageText (SSRF guard, Readability, normalize, hash)
+  extract/              per-type text + position extraction (text, email, PDF, image)
+  diff/                 version diffing
+  supabase/             server/client helpers (@supabase/ssr)
+config/
+  product-terms.ts      ClearPath's actual product terms
+supabase/
+  migrations/           SQL migrations
+  seed.sql              base seed data
+tests/
+  unit/  integration/  e2e/
+```
+
+---
+
+## 16. Environments and secrets
+
+- **Local:** full Supabase stack via the **Supabase CLI**; Next.js dev server.
+- **Production:** Supabase cloud project (already created) + Vercel.
+
+| Secret | Where it lives |
+|---|---|
+| `ANTHROPIC_API_KEY`, `SUPABASE_SERVICE_ROLE_KEY` | **Vercel Environment Variables**, marked *Sensitive*, per environment |
+| Supabase access token, database password (for migrations in CI) | **GitHub Actions secrets** |
+| Local development values | `.env.local` (via `vercel env pull`), never committed |
+
+When drift monitoring is built, its cron secret goes in Vercel (app side) and **Supabase Vault** (database side).
+
+---
+
+## 17. Testing
+
+- **Behavior-led**, not implementation-detail tests.
+- **Unit tests** (~85% coverage, behavior-led): rule engine, normalization, pipeline logic, flag carry-forward, diffing, page fetcher (SSRF guard).
+- **Integration tests:** whole workflows (submit → check → review → revise → approve) with Claude mocked. They test **workflows**, not UI positions.
+- **Access-control tests:** RLS behavior (e.g. affiliate A cannot read affiliate B's submissions).
+- **End-to-end:** one Playwright flow through the main workflow.
+
+---
+
+## 18. CI/CD and deployment
+
+- **GitHub** repository; **GitHub Actions** run lint, typecheck, and tests on every push and pull request.
+- **Deployments** use **Vercel's GitHub integration**: every push deploys (previews for branches, production for `main`). No deploy workflow to maintain.
+- **Database migrations:** written and applied **locally first** (Supabase CLI), then applied to production by a **GitHub Actions migration job** — a minimal version of the pattern used in the user's `metis-backend` project.
+
+---
+
+## 19. Seed data
+
+Seeded once so the product isn't empty; everything after that is created in the app:
+- ClearPath organization, internal workspace, a few affiliate workspaces
+- First users (including dummy accounts) and roles
+- Rule definitions (in code) and product terms (config)
+- Sample submissions across types
+
+---
+
+## 20. Security
+
+1. **SSRF:** the page fetcher blocks internal and private addresses and limits redirects, size, and time.
+2. **Prompt injection:** submitted content is treated as data; structured output only; rules run independently of AI; **a reviewer makes every decision**.
+3. **Row-Level Security** on every table; permissions never enforced only in the UI.
+4. **Uploads:** content-type sniffing and size limits; private storage; short-lived signed URLs.
+5. **Email HTML** rendered sanitized in a sandboxed frame (no scripts).
+6. **Secrets** only in Vercel and GitHub Actions (plus Supabase Vault once drift monitoring exists); the service-role key never reaches the browser.
+
+---
+
+## 21. Operational notes
+
+- **Supabase free tier** projects can pause after inactivity; keep the project active (scheduled ping) or use a paid plan so the deployed link stays up.
+- **Vercel Hobby** plan is for non-commercial use, and only allows daily cron — which is why the future hourly drift job will run from Supabase.
+- **Anthropic costs:** every check (including draft checks) calls `claude-opus-5-5`; monitor spend.
+
+---
+
+## 22. Deferred (simplicity)
+
+| Item | Why deferred |
+|---|---|
+| **Drift monitoring** (hourly sweep, pg_cron, Vault secret, drift tables) | Least connected to reviewer throughput; built last if at all |
+| **Prompt caching** | Cost/latency optimization; add once checks work |
+| **PDF exam packet** | CSV export covers "audit-ready and exportable" |
+| **Email notifications** | In-app notifications first |
+| **Rule catalog in the database** (W12) | Rules live in code for the MVP |
+| **AI evaluation set** | Build the product first |
+| **JavaScript-rendered pages** (headless browser / Exa) | Plain fetch first |

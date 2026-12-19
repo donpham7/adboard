@@ -1,0 +1,458 @@
+# ClearPath Adboard — Data Model
+
+Postgres (Supabase) data model for **ClearPath Adboard**, the marketing compliance review product built for ClearPath Financial.
+
+Related docs: [ARCHITECTURE.md](ARCHITECTURE.md) · [WORKFLOWS.md](WORKFLOWS.md) · [PERSONAS.md](PERSONAS.md) · [REGULATIONS.md](REGULATIONS.md)
+
+**Conventions**
+- Primary keys are `uuid` (`gen_random_uuid()`) unless noted.
+- Timestamps are `timestamptz`, defaulting to `now()`.
+- Fixed value sets are Postgres enums (listed in §1).
+- **One company only** (ClearPath Financial): there is no organizations table.
+- **Nothing is hard-deleted after submission.** Drafts can be deleted; submitted work can only be withdrawn.
+
+---
+
+## Overview
+
+```
+auth.users ─1:1─ profiles ──┬──< workspace_members >── workspaces ──< folders (nested via parent_id)
+                            │                               │
+                            ├──< invitations                └──< submissions ──┬── submission_drafts (1:1)
+                            │                                                  ├──< submission_versions
+                            ├──< notifications                                 ├──< check_runs
+                            │                                                  ├──< flags ──┬──< flag_occurrences (per version)
+                            └── audit_events (append-only)                     │            └──< flag_comments
+                                                                               └──< review_decisions
+```
+
+**15 tables:** `profiles`, `invitations`, `workspaces`, `workspace_members`, `folders`, `submissions`, `submission_drafts`, `submission_versions`, `check_runs`, `flags`, `flag_occurrences`, `flag_comments`, `review_decisions`, `notifications`, and the append-only `audit_events`.
+
+---
+
+## 1. Enums
+
+| Enum | Values |
+|---|---|
+| `user_role` | `compliance_reviewer`, `compliance_manager`, `marketer`, `affiliate_manager`, `affiliate_user` |
+| `workspace_kind` | `internal`, `affiliate` |
+| `invitation_status` | `pending`, `accepted`, `revoked`, `expired` |
+| `content_type` | `url`, `rich_text`, `email`, `pdf`, `image` |
+| `product` | `personal_loan`, `credit_card`, `mortgage_prequal` |
+| `channel` | `web`, `social`, `email`, `sms`, `display_ad`, `search_ad`, `video`, `print`, `other` |
+| `submission_status` | `draft`, `in_review`, `changes_requested`, `approved`, `rejected`, `withdrawn` |
+| `check_scope` | `draft`, `version` |
+| `check_stage` | `rules`, `ai` |
+| `check_status` | `pending`, `running`, `done`, `failed` |
+| `flag_source` | `rule`, `ai`, `manual` |
+| `flag_status` | `open`, `confirmed`, `dismissed`, `resolved`, `outdated` |
+| `match_kind` | `new`, `carried` |
+| `review_decision` | `approved`, `changes_requested`, `rejected` |
+| `notification_type` | `assigned`, `changes_requested`, `approved`, `rejected`, `comment`, `invited` |
+| `actor_kind` | `user`, `system` |
+
+---
+
+## 2. People and access
+
+### `profiles`
+One row per user, created when an invited user accepts.
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | uuid PK | = `auth.users.id` |
+| `email` | text | not null, unique |
+| `full_name` | text | |
+| `role` | `user_role` | not null |
+| `created_at` | timestamptz | |
+
+Deactivating a user is done by banning them in Supabase Auth (blocks sign-in); the profile stays for the audit trail.
+
+### `invitations`
+Records the role and workspace an invited person receives. Supabase Auth sends the actual invite email.
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | uuid PK | |
+| `email` | text | not null |
+| `role` | `user_role` | not null |
+| `workspace_id` | uuid FK → `workspaces` | nullable; workspace to join on acceptance |
+| `invited_by` | uuid FK → `profiles` | not null |
+| `status` | `invitation_status` | default `pending` |
+| `created_at` | timestamptz | |
+| `accepted_at` | timestamptz | |
+
+**Who can invite:**
+- **Compliance Manager** → internal staff (`compliance_reviewer`, `compliance_manager`, `marketer`, `affiliate_manager`)
+- **Affiliate Manager** → `affiliate_user` into an affiliate workspace
+
+On acceptance, a database trigger creates the `profiles` row and, if `workspace_id` is set, the `workspace_members` row.
+
+### `workspaces`
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | uuid PK | |
+| `name` | text | not null |
+| `kind` | `workspace_kind` | not null |
+| `created_by` | uuid FK → `profiles` | |
+| `created_at` | timestamptz | |
+
+There is one `internal` workspace (ClearPath's own marketing) and one `affiliate` workspace per affiliate partner.
+
+### `workspace_members`
+
+| Column | Type | Notes |
+|---|---|---|
+| `workspace_id` | uuid FK → `workspaces` | composite PK |
+| `user_id` | uuid FK → `profiles` | composite PK |
+| `added_by` | uuid FK → `profiles` | |
+| `created_at` | timestamptz | |
+
+A person can belong to several workspaces.
+
+### Who sees what
+
+| Role | Workspaces visible |
+|---|---|
+| `compliance_reviewer`, `compliance_manager` | All |
+| `affiliate_manager` | All `affiliate` workspaces |
+| `marketer` | The `internal` workspace plus any affiliate workspaces they're a member of |
+| `affiliate_user` | Only the affiliate workspaces they're a member of |
+
+Within a visible workspace, users see all its folders, submissions, versions, flags, comments, decisions, and the audit events for those submissions. There are no private or internal-only notes.
+
+---
+
+## 3. Organization
+
+### `folders`
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | uuid PK | |
+| `workspace_id` | uuid FK → `workspaces` | not null |
+| `parent_id` | uuid FK → `folders` | nullable (null = top level) |
+| `name` | text | not null |
+| `created_by` | uuid FK → `profiles` | |
+| `created_at`, `updated_at` | timestamptz | |
+
+- A folder's parent must be in the same workspace.
+- Folders are sorted by name.
+- Folders are optional: a submission can sit at the workspace root.
+
+---
+
+## 4. Submissions and content
+
+### `submissions`
+The review item.
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | uuid PK | |
+| `workspace_id` | uuid FK → `workspaces` | not null |
+| `folder_id` | uuid FK → `folders` | nullable; same workspace |
+| `title` | text | not null |
+| `content_type` | `content_type` | not null |
+| `product` | `product` | not null; scopes rules, product-terms checks, AI context, metrics |
+| `channel` | `channel` | not null |
+| `status` | `submission_status` | default `draft` |
+| `risk_score` | smallint | 1–10, null while `draft` (see §7) |
+| `current_version_id` | uuid FK → `submission_versions` | null while `draft` |
+| `approved_version_id` | uuid FK → `submission_versions` | set on approval |
+| `assignee_id` | uuid FK → `profiles` | reviewer who claimed or was assigned it |
+| `submitted_by` | uuid FK → `profiles` | not null (creator) |
+| `created_at`, `updated_at` | timestamptz | |
+
+**Status transitions**
+```
+draft ──submit──▶ in_review ──approve──▶ approved
+                     │  ▲
+     request changes ▼  │ submit new version
+              changes_requested
+                     │
+in_review ──reject──▶ rejected
+any submitted status ──withdraw──▶ withdrawn
+```
+- `draft` submissions can be deleted. After the first submit, submissions can only be `withdrawn`.
+
+### Content columns
+Shared by `submission_drafts` and `submission_versions`. Which ones are used depends on `content_type`:
+
+| Column | Type | Used by |
+|---|---|---|
+| `rich_text` | jsonb | `rich_text` (Tiptap document JSON) |
+| `email_subject` | text | `email` |
+| `email_html` | text | `email` (pasted HTML, or parsed from an uploaded `.eml`) |
+| `source_url` | text | `url` |
+| `file_path` | text | `pdf`, `image`, and uploaded `.eml` (storage **path**, never a signed URL) |
+| `file_name` | text | original file name |
+| `file_mime` | text | sniffed content type |
+| `file_size` | integer | bytes (images ≤ 10 MB) |
+
+### `submission_drafts`
+The editable working copy. "Check before submit" runs against it.
+
+| Column | Type | Notes |
+|---|---|---|
+| `submission_id` | uuid PK, FK → `submissions` | one draft per submission |
+| *content columns* | | see above |
+| `updated_at` | timestamptz | |
+
+- Created when a submission is created; on submit, its content is copied into a new version.
+- After `changes_requested`, the draft is refilled from the latest version so the submitter can edit and resubmit.
+
+### `submission_versions`
+Immutable snapshots.
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | uuid PK | |
+| `submission_id` | uuid FK → `submissions` | not null |
+| `version_number` | integer | not null; unique per submission (1, 2, 3, …) |
+| *content columns* | | see above |
+| `extracted_text` | text | text used by rules, AI, and diffs |
+| `position_map` | jsonb | maps `extracted_text` back to the source (see §5) |
+| `submit_note` | text | optional, e.g. why it was submitted with open flags |
+| `created_by` | uuid FK → `profiles` | |
+| `created_at` | timestamptz | |
+
+- **Content columns never change** (enforced by a trigger).
+- `extracted_text` and `position_map` may be **set once** after creation, because image text extraction finishes asynchronously.
+
+---
+
+## 5. Checks and flags
+
+### `check_runs`
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | uuid PK | |
+| `submission_id` | uuid FK → `submissions` | not null |
+| `version_id` | uuid FK → `submission_versions` | null for draft checks |
+| `scope` | `check_scope` | `draft` or `version` |
+| `stage` | `check_stage` | `rules` or `ai` |
+| `status` | `check_status` | default `pending` |
+| `attempt` | smallint | 1–3 (auto-retry up to 3) |
+| `error` | text | last failure |
+| `model` | text | e.g. `claude-opus-5-5` (AI stage) |
+| `prompt_version` | text | version of the AI prompt used |
+| `draft_result` | jsonb | **draft checks only**: the flags found, overwritten on each check, never audited |
+| `started_at`, `finished_at` | timestamptz | |
+| `created_at` | timestamptz | |
+
+- The UI polls `check_runs` while a run is `pending` or `running`.
+- **Version checks** write real `flags` and `flag_occurrences`; **draft checks** only fill `draft_result`.
+
+### `flags`
+One issue and its discussion thread. A flag persists across versions.
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | uuid PK | |
+| `submission_id` | uuid FK → `submissions` | not null |
+| `rule_id` | text | not null; key into the **rule catalog** (code) |
+| `explanation` | text | not null; why *this* content breaks the rule |
+| `suggested_fix` | text | rewrite suggestion |
+| `source` | `flag_source` | `rule`, `ai`, or `manual` |
+| `status` | `flag_status` | default `open` |
+| `dismiss_reason` | text | required when `status = dismissed` |
+| `reviewed_by` | uuid FK → `profiles` | last reviewer to confirm/dismiss/resolve |
+| `reviewed_at` | timestamptz | |
+| `created_by` | uuid FK → `profiles` | set for `manual` flags |
+| `created_at` | timestamptz | |
+
+**From the rule catalog, not stored on the flag:** title, regulation, citation, and severity. Every flag, including AI and manual flags, references a catalog rule; the catalog includes AI-only rules (e.g. `UDAAP_MISLEADING_CLAIM`, `ECOA_DISCOURAGING_LANGUAGE`).
+
+**Status rules**
+- Only compliance reviewers and managers set `confirmed`, `dismissed`, or `resolved`.
+- The system sets `outdated` when a flag has no occurrence in the latest version.
+- A submission cannot be approved while any of its flags is `open` or `confirmed`.
+
+### `flag_occurrences`
+Where a flag appears in each version. One flag can appear in several versions at different positions.
+
+| Column | Type | Notes |
+|---|---|---|
+| `flag_id` | uuid FK → `flags` | composite PK |
+| `version_id` | uuid FK → `submission_versions` | composite PK |
+| `quoted_text` | text | the exact passage |
+| `location` | jsonb | see shapes below |
+| `match_kind` | `match_kind` | `new` (first seen here) or `carried` (matched from the previous version) |
+
+**`location` shapes**
+```json
+{ "type": "text",  "field": "body", "start": 120, "end": 168 }
+{ "type": "text",  "field": "email_subject", "start": 0, "end": 24 }
+{ "type": "pdf",   "page": 2, "rects": [{ "x": 72, "y": 410, "w": 210, "h": 14 }] }
+{ "type": "image", "box": { "x": 340, "y": 88, "w": 400, "h": 52 } }
+```
+PDF coordinates come from pdf.js; image boxes are pixel coordinates on the original image.
+
+**Carry-forward on a new version**
+- Rule flags: same `rule_id` + same normalized quote → `carried`.
+- AI flags: the AI receives the previous version's flags and reports which are still present → `carried`.
+- Anything else found → a new flag with a `new` occurrence.
+- Previous flags with no occurrence in the new version → `outdated`.
+
+### `flag_comments`
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | uuid PK | |
+| `flag_id` | uuid FK → `flags` | not null |
+| `author_id` | uuid FK → `profiles` | not null |
+| `body` | text | not null |
+| `created_at` | timestamptz | |
+| `edited_at` | timestamptz | |
+
+All comments are visible to everyone who can see the submission, affiliates included.
+
+---
+
+## 6. Decisions, notifications, and audit
+
+### `review_decisions`
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | uuid PK | identifies the approval (no separate approval code) |
+| `submission_id` | uuid FK → `submissions` | not null |
+| `version_id` | uuid FK → `submission_versions` | the version decided on |
+| `decision` | `review_decision` | `approved`, `changes_requested`, `rejected` |
+| `note` | text | optional |
+| `decided_by` | uuid FK → `profiles` | not null |
+| `decided_at` | timestamptz | |
+
+- `changes_requested` requires at least one `confirmed` flag.
+- `approved` requires no `open` or `confirmed` flags, and sets `submissions.approved_version_id`.
+
+### `notifications`
+In-app only.
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | uuid PK | |
+| `user_id` | uuid FK → `profiles` | recipient |
+| `type` | `notification_type` | |
+| `submission_id` | uuid FK → `submissions` | nullable |
+| `flag_id` | uuid FK → `flags` | nullable |
+| `actor_id` | uuid FK → `profiles` | who caused it (null = system) |
+| `payload` | jsonb | extra display data |
+| `read_at` | timestamptz | null = unread |
+| `created_at` | timestamptz | |
+
+### `audit_events`
+**Append-only.** The database rejects `UPDATE` and `DELETE` on this table.
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | bigint identity PK | ordered |
+| `occurred_at` | timestamptz | |
+| `actor_id` | uuid FK → `profiles` | null for system actions |
+| `actor_kind` | `actor_kind` | `user` or `system` |
+| `action` | text | see list below |
+| `workspace_id` | uuid | for filtering and exports |
+| `submission_id` | uuid | nullable |
+| `version_id` | uuid | nullable |
+| `flag_id` | uuid | nullable |
+| `before` | jsonb | prior state, where relevant |
+| `after` | jsonb | new state, where relevant |
+| `metadata` | jsonb | e.g. model, prompt version, dismiss reason, export range |
+
+**Actions**
+
+| Area | Actions |
+|---|---|
+| Submissions | `submission.created`, `submission.submitted`, `submission.version_created`, `submission.withdrawn`, `submission.deleted_draft`, `submission.moved` |
+| Checks | `check.started`, `check.completed`, `check.failed`, `check.retried` |
+| Flags | `flag.created`, `flag.confirmed`, `flag.dismissed`, `flag.resolved`, `flag.outdated`, `flag.comment_added` |
+| Review | `submission.claimed`, `submission.assigned`, `review.changes_requested`, `review.approved`, `review.rejected` |
+| Access | `user.invited`, `invitation.revoked`, `user.joined`, `user.role_changed`, `user.removed`, `workspace.created`, `workspace.member_added`, `workspace.member_removed` |
+| Organization | `folder.created`, `folder.renamed`, `folder.moved`, `folder.deleted` |
+| Exports | `export.audit_csv` |
+
+Draft checks are not audited. Affiliates can read audit events for submissions in their workspaces; compliance staff can read all.
+
+---
+
+## 7. Risk score (1–10)
+
+Deterministic, recalculated whenever a submission's flags change:
+
+```
+score = sum over open + confirmed flags of severity points
+          high = 4, medium = 2, low = 1    (severity from the rule catalog)
+        + 1 if the submission is in an affiliate workspace
+risk_score = clamp(score, 1, 10)
+```
+
+The review queue is ordered by `risk_score` (highest first), then by submission age.
+
+---
+
+## 8. Kept outside the database (MVP)
+
+| Item | Where |
+|---|---|
+| **Rule catalog** (id, title, regulation, citation, severity, check kind, scope) | TypeScript code; moves to the database after the MVP (W12) |
+| **Product terms** (ClearPath's actual APR ranges, amounts, terms, fees) | Config file |
+| **Saved views** (My queue, Unassigned, High risk, Affiliates) | Code, as query filters |
+| **Metrics** | SQL views, added once metrics are chosen |
+
+---
+
+## 9. File storage
+
+- One **private** bucket: `submission-files`.
+- Paths: `{workspace_id}/{submission_id}/{draft | version_id}/{file_name}`.
+- Tables store the **path**; files are viewed through short-lived **signed URLs** generated on demand.
+- Storage access policies mirror workspace visibility (§2).
+
+---
+
+## 10. Integrity rules
+
+Enforced in the database:
+- Version content columns are immutable; `extracted_text` / `position_map` can be set only once.
+- `audit_events` rejects `UPDATE` and `DELETE`.
+- `(submission_id, version_number)` is unique.
+- `folders.parent_id` and `submissions.folder_id` must belong to the same workspace.
+- `flags.dismiss_reason` is required when `status = dismissed`.
+- `risk_score` is between 1 and 10.
+- Row-Level Security on every table, following §2.
+
+Enforced in server code (and double-checked in the approval function):
+- Approval is blocked while any flag is `open` or `confirmed`.
+- `changes_requested` requires at least one `confirmed` flag.
+- Only compliance roles can change flag status or record decisions.
+- Invitations follow the "who can invite" rules in §2.
+
+---
+
+## 11. Suggested indexes
+
+- `submissions (workspace_id, status)`, `submissions (assignee_id, status)`, `submissions (status, risk_score desc, created_at)`
+- `folders (workspace_id, parent_id)`
+- `submission_versions (submission_id, version_number)`
+- `check_runs (submission_id, scope, status)`
+- `flags (submission_id, status)`
+- `flag_occurrences (version_id)`
+- `flag_comments (flag_id, created_at)`
+- `notifications (user_id, read_at, created_at desc)`
+- `audit_events (submission_id, occurred_at)`, `audit_events (workspace_id, occurred_at)`
+- `workspace_members (user_id)`
+
+---
+
+## 12. Deferred
+
+Added in a later migration if and when drift monitoring is built:
+- `drift_checks` table (per-URL sweep results: matches / drifted / unreachable)
+- `submissions.monitoring_status`
+- `submission_versions.origin` (`submitter` / `drift_capture`) and `content_hash`
+- `review_decisions.content_hash`
+
+Also deferred: PDF audit export (CSV only for now).
