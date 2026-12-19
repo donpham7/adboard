@@ -12,6 +12,15 @@ export type AuditAction =
   | "check.completed"
   | "check.failed"
   | "flag.created"
+  | "flag.confirmed"
+  | "flag.dismissed"
+  | "flag.reopened"
+  | "flag.comment_added"
+  | "submission.claimed"
+  | "submission.assigned"
+  | "review.changes_requested"
+  | "review.approved"
+  | "review.rejected"
 
 type AuditEvent = {
   action: AuditAction

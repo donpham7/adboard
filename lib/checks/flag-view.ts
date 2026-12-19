@@ -1,4 +1,5 @@
 import { toDocRange, type TextSegment } from "@/lib/rich-text/doc"
+import { isClosed, type FlagStatus } from "@/lib/review/decision-state"
 import type { Finding } from "@/lib/rules/engine"
 
 /** What the flags panel shows for one flag or draft finding. */
@@ -17,6 +18,18 @@ export type FlagView = {
   quote: string | null
   start: number | null
   end: number | null
+  status: FlagStatus
+  dismissReason: string | null
+  /** Who added it, for flags a reviewer added. */
+  addedBy: string | null
+  comments: FlagComment[]
+}
+
+export type FlagComment = {
+  id: string
+  author: string
+  body: string
+  createdAt: string
 }
 
 export type RuleInfo = {
@@ -54,6 +67,10 @@ export function findingsToFlags(findings: Finding[], rules: Map<string, RuleInfo
           quote: f.quote,
           start: f.start,
           end: f.end,
+          status: "open" as const,
+          dismissReason: null,
+          addedBy: null,
+          comments: [],
         },
       ]
     }),
@@ -67,6 +84,8 @@ export type Highlight = {
   to: number
   number: number
   severity: FlagView["severity"]
+  /** Dismissed, fixed or no longer applies: drawn muted. */
+  closed?: boolean
 }
 
 /** Where each flag's words sit in the editor, from the text positions saved with the content. */
@@ -74,6 +93,8 @@ export function flagsToHighlights(flags: FlagView[], segments: TextSegment[]): H
   return flags.flatMap((f) => {
     if (f.start === null || f.end === null) return []
     const range = toDocRange(segments, f.start, f.end)
-    return range ? [{ id: f.id, number: f.number, severity: f.severity, ...range }] : []
+    return range
+      ? [{ id: f.id, number: f.number, severity: f.severity, closed: isClosed(f.status), ...range }]
+      : []
   })
 }

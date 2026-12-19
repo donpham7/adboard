@@ -31,6 +31,7 @@ import { extractText, isEmptyDoc, type RichTextDoc } from "@/lib/rich-text/doc"
 import { NOTE_MAX } from "@/lib/submissions/labels"
 
 import { checkDraft, deleteDraft, saveDraft, submitDraft } from "../actions"
+import { addComment } from "../review-actions"
 
 /** How long typing must pause before the draft saves. */
 const SAVE_DELAY_MS = 1000
@@ -55,6 +56,7 @@ export function DraftEditor({
   header,
   canDelete,
   title,
+  sentBack,
 }: {
   submissionId: string
   initialDoc: RichTextDoc
@@ -62,6 +64,8 @@ export function DraftEditor({
   header: ReactNode
   canDelete: boolean
   title: string
+  /** After a reviewer requested changes: what they confirmed, who, and their note. */
+  sentBack?: { flags: FlagView[]; by: string; note: string | null; versionNumber: number } | null
 }) {
   const docRef = useRef(initialDoc)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -77,6 +81,8 @@ export function DraftEditor({
   const [check, setCheck] = useState<{ flags: FlagView[]; highlights: Highlight[]; checkedAt: string } | null>(null)
   const [checking, setChecking] = useState(false)
   const [selectedId, setSelectedId] = useState<string | null>(null)
+  // With changes requested, the panel starts on the reviewer's flags; a check switches it.
+  const [panel, setPanel] = useState<"review" | "check">(sentBack?.flags.length ? "review" : "check")
 
   const save = useCallback(async (): Promise<boolean> => {
     if (timer.current) {
@@ -140,6 +146,7 @@ export function DraftEditor({
       return
     }
     setSelectedId(null)
+    setPanel("check")
     setCheck({
       flags: result.flags,
       highlights: flagsToHighlights(result.flags, extractText(doc).segments),
@@ -218,26 +225,60 @@ export function DraftEditor({
             />
           </div>
         </div>
-        <FlagsPanel
-          title="Issues"
-          flags={check?.flags ?? []}
-          selectedId={selectedId}
-          onSelect={setSelectedId}
-          status={
-            check
-              ? `Checked at ${formatTime(check.checkedAt)}. Only you see this; compliance checks again when you send it.`
-              : null
-          }
-          empty={
-            check ? (
-              <NoFlags>No issues found by the rules.</NoFlags>
-            ) : (
-              <NotChecked>
-                Check for issues to see what compliance would flag. Only you see the results.
-              </NotChecked>
-            )
-          }
-        />
+        {panel === "review" && sentBack ? (
+          <FlagsPanel
+            title="To fix"
+            flags={sentBack.flags}
+            selectedId={selectedId}
+            onSelect={setSelectedId}
+            onReply={addComment}
+            replyHint="Reply to the reviewer…"
+            status={
+              <span className="flex flex-col gap-1">
+                <span>
+                  {sentBack.by} requested changes on version {sentBack.versionNumber}. Fix these, then send it again.
+                </span>
+                {check ? (
+                  <button type="button" className="self-start underline" onClick={() => setPanel("check")}>
+                    Show your latest check
+                  </button>
+                ) : null}
+              </span>
+            }
+            banner={sentBack.note ? <Banner tone="neutral" title={`Note from ${sentBack.by}`}>{sentBack.note}</Banner> : null}
+            empty={<NoFlags>Nothing left to fix.</NoFlags>}
+          />
+        ) : (
+          <FlagsPanel
+            title="Issues"
+            flags={check?.flags ?? []}
+            selectedId={selectedId}
+            onSelect={setSelectedId}
+            status={
+              <span className="flex flex-col gap-1">
+                <span>
+                  {check
+                    ? `Checked at ${formatTime(check.checkedAt)}. Only you see this; compliance checks again when you send it.`
+                    : null}
+                </span>
+                {sentBack?.flags.length ? (
+                  <button type="button" className="self-start underline" onClick={() => setPanel("review")}>
+                    Show what the reviewer sent back
+                  </button>
+                ) : null}
+              </span>
+            }
+            empty={
+              check ? (
+                <NoFlags>No issues found by the rules.</NoFlags>
+              ) : (
+                <NotChecked>
+                  Check for issues to see what compliance would flag. Only you see the results.
+                </NotChecked>
+              )
+            }
+          />
+        )}
       </div>
 
       <SendDialog

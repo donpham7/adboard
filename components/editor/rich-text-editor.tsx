@@ -35,7 +35,14 @@ type Props = {
   /** The selected flag, drawn stronger and scrolled into view. */
   activeId?: string | null
   onSelectHighlight?: (id: string) => void
+  /**
+   * Read-only mode: called with the selected range (editor positions, and where it is on
+   * screen) when someone selects text, and with null when the selection goes away.
+   */
+  onSelectText?: (selection: TextSelection | null) => void
 }
+
+export type TextSelection = { from: number; to: number; rect: DOMRect }
 
 /** The draft editor (design: Tiptap, toolbar B I U · H2 link list, "Saved" on the right). */
 export function RichTextEditor({
@@ -47,6 +54,7 @@ export function RichTextEditor({
   highlights,
   activeId = null,
   onSelectHighlight,
+  onSelectText,
 }: Props) {
   const editor = useEditor({
     extensions: [...richTextExtensions, FlagHighlights],
@@ -71,6 +79,35 @@ export function RichTextEditor({
     dom.addEventListener(FLAG_SELECT_EVENT, listener)
     return () => dom.removeEventListener(FLAG_SELECT_EVENT, listener)
   }, [editor, onSelectHighlight])
+
+  useEffect(() => {
+    if (!editor || !onSelectText) return
+    const dom = editor.view.dom
+    const read = () => {
+      const sel = window.getSelection()
+      if (!sel || sel.isCollapsed || sel.rangeCount === 0) return onSelectText(null)
+      const range = sel.getRangeAt(0)
+      if (!dom.contains(range.startContainer) || !dom.contains(range.endContainer)) return onSelectText(null)
+      try {
+        const from = editor.view.posAtDOM(range.startContainer, range.startOffset)
+        const to = editor.view.posAtDOM(range.endContainer, range.endOffset)
+        onSelectText(to > from ? { from, to, rect: range.getBoundingClientRect() } : null)
+      } catch {
+        onSelectText(null)
+      }
+    }
+    const clearIfEmpty = () => {
+      if (window.getSelection()?.isCollapsed) onSelectText(null)
+    }
+    dom.addEventListener("mouseup", read)
+    dom.addEventListener("keyup", read)
+    document.addEventListener("selectionchange", clearIfEmpty)
+    return () => {
+      dom.removeEventListener("mouseup", read)
+      dom.removeEventListener("keyup", read)
+      document.removeEventListener("selectionchange", clearIfEmpty)
+    }
+  }, [editor, onSelectText])
 
   useEffect(() => {
     if (!editor || !highlights) return

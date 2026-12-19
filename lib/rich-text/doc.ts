@@ -109,3 +109,26 @@ export function toDocRange(
   if (!first || !last) return null
   return { from: first.p + (start - first.t), to: last.p + (end - 1 - last.t) + 1 }
 }
+
+/**
+ * Plain-text offsets [start, end) for an editor selection, the reverse of `toDocRange`.
+ * A selection edge between blocks snaps to the nearest text inside the selection. Null
+ * when the selection holds no text.
+ */
+export function toTextRange(
+  segments: TextSegment[],
+  from: number,
+  to: number,
+): { start: number; end: number } | null {
+  if (to <= from) return null
+  let start: number | null = null
+  let end: number | null = null
+  for (const s of segments) {
+    const lo = Math.max(from, s.p)
+    const hi = Math.min(to, s.p + s.n)
+    if (hi <= lo) continue
+    start ??= s.t + (lo - s.p)
+    end = s.t + (hi - s.p)
+  }
+  return start === null || end === null ? null : { start, end }
+}

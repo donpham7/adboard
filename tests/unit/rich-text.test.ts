@@ -8,6 +8,7 @@ import {
   isRichTextDoc,
   plainText,
   toDocRange,
+  toTextRange,
   type RichTextDoc,
 } from "@/lib/rich-text/doc"
 
@@ -92,5 +93,33 @@ describe("finding flagged words in the editor", () => {
     const { segments } = extractText(ad)
     expect(toDocRange(segments, 500, 510)).toBeNull()
     expect(toDocRange(segments, 3, 3)).toBeNull()
+  })
+})
+
+describe("toTextRange", () => {
+  const doc = {
+    type: "doc",
+    content: [
+      { type: "paragraph", content: [{ type: "text", text: "Rates from 7.99%." }] },
+      { type: "paragraph", content: [{ type: "text", text: "Apply today." }] },
+    ],
+  }
+  const { text, segments } = extractText(doc)
+
+  it("turns a selection back into the same words in the text", () => {
+    const range = toDocRange(segments, text.indexOf("7.99%"), text.indexOf("7.99%") + 5)!
+    const back = toTextRange(segments, range.from, range.to)!
+    expect(text.slice(back.start, back.end)).toBe("7.99%")
+  })
+
+  it("covers a selection that runs across paragraphs", () => {
+    const from = toDocRange(segments, text.indexOf("7.99%"), text.indexOf("7.99%") + 1)!.from
+    const to = toDocRange(segments, text.indexOf("Apply"), text.indexOf("Apply") + 5)!.to
+    const back = toTextRange(segments, from, to)!
+    expect(text.slice(back.start, back.end)).toBe("7.99%.\nApply")
+  })
+
+  it("returns nothing for an empty selection", () => {
+    expect(toTextRange(segments, 3, 3)).toBeNull()
   })
 })

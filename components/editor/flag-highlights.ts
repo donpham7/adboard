@@ -21,6 +21,7 @@ function build(doc: Parameters<typeof DecorationSet.create>[0], highlights: High
       marker.className = "flag-marker"
       marker.dataset.severity = h.severity
       if (active) marker.dataset.active = "true"
+      if (h.closed) marker.dataset.closed = "true"
       marker.textContent = String(h.number)
       marker.setAttribute("aria-hidden", "true")
       return [
@@ -32,10 +33,11 @@ function build(doc: Parameters<typeof DecorationSet.create>[0], highlights: High
             "data-severity": h.severity,
             "data-flag": h.id,
             ...(active ? { "data-active": "true" } : {}),
+            ...(h.closed ? { "data-closed": "true" } : {}),
           },
           { flagId: h.id },
         ),
-        Decoration.widget(h.to, marker, { side: 1, key: `${h.id}-${active}`, flagId: h.id }),
+        Decoration.widget(h.to, marker, { side: 1, key: `${h.id}-${active}-${Boolean(h.closed)}`, flagId: h.id }),
       ]
     })
   return DecorationSet.create(doc, decorations)

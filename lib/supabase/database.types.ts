@@ -502,14 +502,14 @@ isOneToOne: false
 { Args: { "p_submission_id": string }; Returns: number
                            },
 "start_next_review":
-{ Args: Record<PropertyKey, never>; Returns: string
+{ Args: { "p_skip"?: (string)[] }; Returns: string
                            },
 "submit_draft":
 { Args: { "p_note"?: string,"p_submission_id": string }; Returns: string
                            }
           }
           Enums: {
-            "actor_kind": "user"|"system","channel": "web"|"social"|"email"|"sms"|"display_ad"|"search_ad"|"video"|"print"|"other","check_scope": "draft"|"version","check_stage": "rules"|"ai","check_status": "pending"|"running"|"done"|"failed","content_type": "url"|"rich_text"|"email"|"pdf"|"image","flag_source": "rule"|"ai"|"manual","flag_status": "open"|"confirmed"|"dismissed"|"resolved"|"outdated","invitation_status": "pending"|"accepted"|"revoked"|"expired","match_kind": "new"|"carried","notification_type": "assigned"|"changes_requested"|"approved"|"rejected"|"comment"|"invited","product": "personal_loan"|"credit_card"|"mortgage_prequal","review_decision": "approved"|"changes_requested"|"rejected","rule_kind": "banned_phrase"|"required_phrase"|"trigger_companion"|"product_terms"|"ai","rule_severity": "high"|"medium"|"low","submission_status": "draft"|"in_review"|"changes_requested"|"approved"|"rejected"|"withdrawn","user_role": "compliance_reviewer"|"compliance_manager"|"marketer"|"affiliate_manager"|"affiliate_user","workspace_kind": "internal"|"affiliate"
+            "actor_kind": "user"|"system","channel": "web"|"social"|"email"|"sms"|"display_ad"|"search_ad"|"video"|"print"|"other","check_scope": "draft"|"version","check_stage": "rules"|"ai","check_status": "pending"|"running"|"done"|"failed","content_type": "url"|"rich_text"|"email"|"pdf"|"image","flag_source": "rule"|"ai"|"manual","flag_status": "open"|"confirmed"|"dismissed"|"resolved"|"outdated","invitation_status": "pending"|"accepted"|"revoked"|"expired","match_kind": "new"|"carried","notification_type": "assigned"|"changes_requested"|"approved"|"rejected"|"comment"|"invited","product": "personal_loan"|"credit_card"|"mortgage_prequal","review_decision": "approved"|"changes_requested"|"rejected","rule_kind": "banned_phrase"|"required_phrase"|"trigger_companion"|"product_terms"|"ai"|"manual","rule_severity": "high"|"medium"|"low","submission_status": "draft"|"in_review"|"changes_requested"|"approved"|"rejected"|"withdrawn","user_role": "compliance_reviewer"|"compliance_manager"|"marketer"|"affiliate_manager"|"affiliate_user","workspace_kind": "internal"|"affiliate"
           }
           CompositeTypes: {
             [_ in never]: never
@@ -629,7 +629,7 @@ export const Constants = {
           }
         },"public": {
           Enums: {
-            "actor_kind": ["user", "system"],"channel": ["web", "social", "email", "sms", "display_ad", "search_ad", "video", "print", "other"],"check_scope": ["draft", "version"],"check_stage": ["rules", "ai"],"check_status": ["pending", "running", "done", "failed"],"content_type": ["url", "rich_text", "email", "pdf", "image"],"flag_source": ["rule", "ai", "manual"],"flag_status": ["open", "confirmed", "dismissed", "resolved", "outdated"],"invitation_status": ["pending", "accepted", "revoked", "expired"],"match_kind": ["new", "carried"],"notification_type": ["assigned", "changes_requested", "approved", "rejected", "comment", "invited"],"product": ["personal_loan", "credit_card", "mortgage_prequal"],"review_decision": ["approved", "changes_requested", "rejected"],"rule_kind": ["banned_phrase", "required_phrase", "trigger_companion", "product_terms", "ai"],"rule_severity": ["high", "medium", "low"],"submission_status": ["draft", "in_review", "changes_requested", "approved", "rejected", "withdrawn"],"user_role": ["compliance_reviewer", "compliance_manager", "marketer", "affiliate_manager", "affiliate_user"],"workspace_kind": ["internal", "affiliate"]
+            "actor_kind": ["user", "system"],"channel": ["web", "social", "email", "sms", "display_ad", "search_ad", "video", "print", "other"],"check_scope": ["draft", "version"],"check_stage": ["rules", "ai"],"check_status": ["pending", "running", "done", "failed"],"content_type": ["url", "rich_text", "email", "pdf", "image"],"flag_source": ["rule", "ai", "manual"],"flag_status": ["open", "confirmed", "dismissed", "resolved", "outdated"],"invitation_status": ["pending", "accepted", "revoked", "expired"],"match_kind": ["new", "carried"],"notification_type": ["assigned", "changes_requested", "approved", "rejected", "comment", "invited"],"product": ["personal_loan", "credit_card", "mortgage_prequal"],"review_decision": ["approved", "changes_requested", "rejected"],"rule_kind": ["banned_phrase", "required_phrase", "trigger_companion", "product_terms", "ai", "manual"],"rule_severity": ["high", "medium", "low"],"submission_status": ["draft", "in_review", "changes_requested", "approved", "rejected", "withdrawn"],"user_role": ["compliance_reviewer", "compliance_manager", "marketer", "affiliate_manager", "affiliate_user"],"workspace_kind": ["internal", "affiliate"]
           }
         }
 } as const

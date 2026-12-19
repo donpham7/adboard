@@ -1,11 +1,28 @@
 "use client"
 
-import { CircleCheckIcon, SearchCheckIcon, SparklesIcon, UserIcon } from "lucide-react"
-import type { ReactNode } from "react"
+import {
+  CheckIcon,
+  CircleCheckIcon,
+  MessageSquareIcon,
+  PenLineIcon,
+  RotateCcwIcon,
+  SearchCheckIcon,
+  SparklesIcon,
+  UserIcon,
+} from "lucide-react"
+import { useState, useTransition, type ReactNode } from "react"
+import { toast } from "sonner"
 import { cn } from "cn"
 
+import { PersonAvatar } from "@/components/common/person-avatar"
+import { Button } from "@/components/ui/button"
+import { Textarea } from "@/components/ui/textarea"
 import type { FlagView } from "@/lib/checks/flag-view"
+import { formatExact, formatWhen } from "@/lib/format"
+import { isClosed, reviewProgress } from "@/lib/review/decision-state"
+import { COMMENT_MAX } from "@/lib/review/validate"
 
+import { FlagStatusBadge } from "./flag-status-badge"
 import { SeverityBadge } from "./severity-badge"
 
 const MARKER: Record<FlagView["severity"], string> = {
@@ -14,9 +31,19 @@ const MARKER: Record<FlagView["severity"], string> = {
   low: "bg-info-solid",
 }
 
+type Result = { ok: true } | { ok: false; error: string }
+
+/** What a reviewer can do to flags. Leave it out for people who only read. */
+export type FlagActions = {
+  onConfirm: (id: string) => void
+  onDismiss: (id: string) => void
+  onReopen: (id: string) => void
+}
+
 /**
  * The flags panel on the right of a submission (design: FlagCard). One card per flag in
- * reading order; the selected card opens to show why it matters and better wording.
+ * reading order; the selected card opens to show why it matters, better wording and the
+ * conversation.
  */
 export function FlagsPanel({
   flags,
@@ -25,87 +52,212 @@ export function FlagsPanel({
   title = "Flags",
   status,
   empty,
+  showStatus = false,
+  actions,
+  onReply,
+  replyHint,
+  banner,
+  footer,
+  activity,
 }: {
   flags: FlagView[]
   selectedId: string | null
   onSelect: (id: string | null) => void
   title?: string
-  /** Under the heading, e.g. "Checked 2 minutes ago". */
+  /** Under the heading, e.g. "Checked at 3:04 PM". */
   status?: ReactNode
   /** Shown when there are no flags. */
   empty: ReactNode
+  /** Show each flag's status and the review progress (sent versions). */
+  showStatus?: boolean
+  actions?: FlagActions
+  /** Threads with a reply box; leave out to hide threads. */
+  onReply?: (flagId: string, body: string) => Promise<Result>
+  /** Placeholder for the reply box. */
+  replyHint?: string
+  /** Above the cards, e.g. "Every flag is reviewed." */
+  banner?: ReactNode
+  /** Below the cards, e.g. how to add a flag. */
+  footer?: ReactNode
+  /** Adds an Activity tab with this content. */
+  activity?: ReactNode
 }) {
+  const [tab, setTab] = useState<"flags" | "activity">("flags")
+  const [showClosed, setShowClosed] = useState(false)
+  const progress = reviewProgress(flags)
+  const closedCount = showStatus ? progress.closed : 0
+  const visible =
+    showStatus && !showClosed ? flags.filter((f) => !isClosed(f.status) || f.id === selectedId) : flags
   const counts = (["high", "medium", "low"] as const)
     .map((s) => [s, flags.filter((f) => f.severity === s).length] as const)
     .filter(([, n]) => n > 0)
+
+  const heading = (
+    <>
+      {title}
+      {flags.length > 0 ? <span className="ml-1.5 text-muted-foreground tabular-nums">{flags.length}</span> : null}
+    </>
+  )
 
   return (
     <aside
       aria-label={title}
       className="flex w-[360px] shrink-0 flex-col border-l bg-background xl:w-[var(--flags-panel-width)]"
     >
-      <div className="flex min-h-12 flex-wrap items-center gap-x-3 gap-y-1 border-b px-4 py-2">
-        <h2 className="text-[15px] leading-[22px] font-semibold">
-          {title}
-          {flags.length > 0 ? <span className="ml-1.5 text-muted-foreground tabular-nums">{flags.length}</span> : null}
-        </h2>
-        <div className="flex items-center gap-3 text-xs">
-          {counts.map(([severity, n]) => (
-            <span key={severity} className="flex items-center gap-1">
-              <SeverityBadge severity={severity} plain />
-              <span className="text-muted-foreground tabular-nums">{n}</span>
-            </span>
-          ))}
-        </div>
-        {status ? <div className="w-full text-xs text-muted-foreground">{status}</div> : null}
+      <div className="flex min-h-12 flex-wrap items-center gap-x-3 gap-y-1 border-b px-4 pt-2">
+        {activity ? (
+          <div role="tablist" aria-label="Panel" className="flex items-end gap-4 self-stretch">
+            <PanelTab selected={tab === "flags"} onClick={() => setTab("flags")}>
+              {heading}
+            </PanelTab>
+            <PanelTab selected={tab === "activity"} onClick={() => setTab("activity")}>
+              Activity
+            </PanelTab>
+          </div>
+        ) : (
+          <h2 className="pb-2 text-[15px] leading-[22px] font-semibold">{heading}</h2>
+        )}
+        {tab === "flags" && !showStatus ? (
+          <div className="flex items-center gap-3 pb-2 text-xs">
+            {counts.map(([severity, n]) => (
+              <span key={severity} className="flex items-center gap-1">
+                <SeverityBadge severity={severity} plain />
+                <span className="text-muted-foreground tabular-nums">{n}</span>
+              </span>
+            ))}
+          </div>
+        ) : null}
+        {tab === "flags" && status ? <div className="w-full pb-2 text-xs text-muted-foreground">{status}</div> : null}
       </div>
 
-      <div className="flex-1 overflow-y-auto p-3">
-        {flags.length === 0 ? (
-          <div className="px-2 py-8 text-center text-muted-foreground">{empty}</div>
-        ) : (
-          <ol className="flex flex-col gap-2">
-            {flags.map((flag) => (
-              <li key={flag.id}>
-                <FlagCard
-                  flag={flag}
-                  selected={flag.id === selectedId}
-                  onSelect={() => onSelect(flag.id === selectedId ? null : flag.id)}
+      {tab === "activity" ? (
+        <div className="flex-1 overflow-y-auto">{activity}</div>
+      ) : (
+        <>
+          {showStatus && flags.length > 0 ? (
+            <div className="flex items-center gap-3 border-b px-4 py-2 text-xs text-muted-foreground">
+              <span className="whitespace-nowrap">
+                Reviewed <span className="font-medium text-foreground tabular-nums">{progress.reviewed}</span> of{" "}
+                <span className="tabular-nums">{progress.total}</span>
+              </span>
+              <span className="h-1 w-16 overflow-hidden rounded-full bg-muted" aria-hidden>
+                <span
+                  className="block h-full rounded-full bg-primary transition-[width]"
+                  style={{ width: `${(progress.reviewed / progress.total) * 100}%` }}
                 />
-              </li>
-            ))}
-          </ol>
-        )}
-      </div>
+              </span>
+              {closedCount > 0 ? (
+                <label className="ml-auto flex cursor-pointer items-center gap-2 whitespace-nowrap">
+                  <input
+                    type="checkbox"
+                    className="size-3.5 accent-primary"
+                    checked={showClosed}
+                    onChange={(e) => setShowClosed(e.target.checked)}
+                  />
+                  Show closed ({closedCount})
+                </label>
+              ) : null}
+            </div>
+          ) : null}
+
+          <div className="flex-1 overflow-y-auto p-3">
+            {banner ? <div className="mb-3">{banner}</div> : null}
+            {flags.length === 0 ? (
+              <div className="px-2 py-8 text-center text-muted-foreground">{empty}</div>
+            ) : (
+              <ol className="flex flex-col gap-2">
+                {visible.map((flag) => (
+                  <li key={flag.id}>
+                    <FlagCard
+                      flag={flag}
+                      selected={flag.id === selectedId}
+                      onSelect={() => onSelect(flag.id === selectedId ? null : flag.id)}
+                      showStatus={showStatus}
+                      actions={actions}
+                      onReply={onReply}
+                      replyHint={replyHint}
+                    />
+                  </li>
+                ))}
+              </ol>
+            )}
+            {footer ? <div className="mt-3 text-center text-xs text-muted-foreground">{footer}</div> : null}
+          </div>
+        </>
+      )}
     </aside>
   )
 }
 
-function FlagCard({ flag, selected, onSelect }: { flag: FlagView; selected: boolean; onSelect: () => void }) {
+function PanelTab({ selected, onClick, children }: { selected: boolean; onClick: () => void; children: ReactNode }) {
+  return (
+    <button
+      type="button"
+      role="tab"
+      aria-selected={selected}
+      onClick={onClick}
+      className={cn(
+        "-mb-px border-b-2 pb-2 text-[13px] leading-[18px] font-medium",
+        selected ? "border-primary text-foreground" : "border-transparent text-muted-foreground hover:text-foreground",
+      )}
+    >
+      {children}
+    </button>
+  )
+}
+
+function FlagCard({
+  flag,
+  selected,
+  onSelect,
+  showStatus,
+  actions,
+  onReply,
+  replyHint,
+}: {
+  flag: FlagView
+  selected: boolean
+  onSelect: () => void
+  showStatus: boolean
+  actions?: FlagActions
+  onReply?: (flagId: string, body: string) => Promise<Result>
+  replyHint?: string
+}) {
+  const closed = showStatus && isClosed(flag.status)
+
+  // Closed flags collapse to one quiet line until selected.
+  if (closed && !selected) {
+    return (
+      <button
+        type="button"
+        onClick={onSelect}
+        className="flex w-full items-center gap-2 rounded-lg border border-transparent bg-background px-3 py-2 text-left hover:border-border"
+      >
+        <NumberTag flag={flag} selected={false} muted />
+        <span className="min-w-0 flex-1 truncate text-muted-foreground">{flag.title}</span>
+        <FlagStatusBadge status={flag.status} />
+      </button>
+    )
+  }
+
+  const canDecide = Boolean(actions) && flag.status === "open"
+  const canReopen = Boolean(actions) && (flag.status === "confirmed" || flag.status === "dismissed")
+
   return (
     <article
-      className={cn(
-        "rounded-lg border bg-card transition-shadow",
-        selected && "border-foreground/30 shadow-sm",
-      )}
+      data-flag-card={flag.id}
+      className={cn("rounded-lg border bg-card transition-shadow", selected && "border-primary shadow-sm ring-1 ring-primary")}
     >
       <button
         type="button"
         onClick={onSelect}
         aria-expanded={selected}
-        className="flex w-full flex-col gap-1.5 rounded-lg p-4 text-left"
+        className="flex w-full flex-col gap-1.5 rounded-lg p-4 pb-3 text-left"
       >
         <span className="flex items-start gap-2">
-          <span
-            className={cn(
-              "mt-0.5 grid h-4 min-w-4 shrink-0 place-items-center rounded-full px-1 text-[10px] leading-none font-semibold text-white tabular-nums",
-              selected ? "bg-primary" : MARKER[flag.severity],
-            )}
-            aria-label={`Flag ${flag.number}`}
-          >
-            {flag.number}
-          </span>
-          <span className="text-[14px] leading-5 font-semibold">{flag.title}</span>
+          <NumberTag flag={flag} selected={selected} />
+          <span className="min-w-0 flex-1 text-[14px] leading-5 font-semibold">{flag.title}</span>
+          {showStatus ? <FlagStatusBadge status={flag.status} /> : null}
         </span>
         <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 pl-6 text-xs text-muted-foreground">
           <SeverityBadge severity={flag.severity} plain />
@@ -116,7 +268,7 @@ function FlagCard({ flag, selected, onSelect }: { flag: FlagView; selected: bool
               <span aria-hidden>·</span>
               <span className="flex items-center gap-1">
                 {flag.source === "ai" ? <SparklesIcon className="size-3" aria-hidden /> : <UserIcon className="size-3" aria-hidden />}
-                {flag.source === "ai" ? "AI" : "Reviewer"}
+                {flag.source === "ai" ? "AI review" : flag.addedBy ? `Added by ${flag.addedBy}` : "Added by a reviewer"}
               </span>
             </>
           ) : null}
@@ -125,17 +277,25 @@ function FlagCard({ flag, selected, onSelect }: { flag: FlagView; selected: bool
           <span className="ml-6 line-clamp-2 border-l-2 pl-2 text-[13px] leading-[18px] text-muted-foreground italic">
             “{flag.quote}”
           </span>
-        ) : (
+        ) : flag.source === "rule" ? (
           <span className="ml-6 text-xs text-muted-foreground">Missing from the copy</span>
-        )}
-        <span className={cn("pl-6 text-[14px] leading-5", !selected && "line-clamp-2")}>{flag.explanation}</span>
+        ) : null}
+        <span className={cn("pl-6 text-[14px] leading-5 whitespace-pre-wrap", !selected && "line-clamp-2")}>
+          {flag.explanation}
+        </span>
       </button>
 
       {selected ? (
-        <div className="flex flex-col gap-3 border-t px-4 py-3 pl-10">
+        <div className="flex flex-col gap-3 px-4 pb-3 pl-10">
+          {flag.status === "dismissed" && flag.dismissReason ? (
+            <div className="rounded-md bg-muted px-3 py-2">
+              <p className="text-xs text-muted-foreground">Why it was dismissed</p>
+              <p className="mt-0.5 text-[14px] leading-5 whitespace-pre-wrap">{flag.dismissReason}</p>
+            </div>
+          ) : null}
           {flag.suggestedFix ? (
-            <div>
-              <p className="text-xs font-medium text-muted-foreground">Better wording</p>
+            <div className="rounded-md bg-muted px-3 py-2">
+              <p className="text-xs text-muted-foreground">Suggested wording</p>
               <p className="mt-0.5 text-[14px] leading-5">{flag.suggestedFix}</p>
             </div>
           ) : null}
@@ -146,7 +306,136 @@ function FlagCard({ flag, selected, onSelect }: { flag: FlagView; selected: bool
           ) : null}
         </div>
       ) : null}
+
+      {canDecide || canReopen || onReply ? (
+        <div className="flex items-center gap-1 px-4 pb-3 pl-10">
+          {canDecide && actions ? (
+            <>
+              <Button
+                size="sm"
+                variant={selected ? "primary" : "secondary"}
+                onClick={() => actions.onConfirm(flag.id)}
+                title="Confirm (C)"
+              >
+                <CheckIcon />
+                Confirm
+              </Button>
+              <Button size="sm" variant="ghost" onClick={() => actions.onDismiss(flag.id)} title="Dismiss (D)">
+                Dismiss
+              </Button>
+            </>
+          ) : null}
+          {canReopen && actions ? (
+            <Button size="sm" variant="ghost" onClick={() => actions.onReopen(flag.id)}>
+              <RotateCcwIcon />
+              Reopen
+            </Button>
+          ) : null}
+          {onReply ? (
+            <button
+              type="button"
+              onClick={selected ? undefined : onSelect}
+              className="ml-auto flex items-center gap-1 rounded-md px-1.5 py-1 text-xs text-muted-foreground hover:text-foreground"
+              aria-label={
+                flag.comments.length
+                  ? `${flag.comments.length} ${flag.comments.length === 1 ? "reply" : "replies"}`
+                  : "Comment"
+              }
+            >
+              <MessageSquareIcon className="size-3.5" aria-hidden />
+              {flag.comments.length > 0 ? <span className="tabular-nums">{flag.comments.length}</span> : "Comment"}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+
+      {selected && onReply ? <Thread flag={flag} onReply={onReply} hint={replyHint} /> : null}
     </article>
+  )
+}
+
+function NumberTag({ flag, selected, muted = false }: { flag: FlagView; selected: boolean; muted?: boolean }) {
+  return (
+    <span
+      className={cn(
+        "mt-0.5 grid h-4 min-w-4 shrink-0 place-items-center rounded-sm px-1 text-[10px] leading-none font-semibold text-white tabular-nums",
+        selected ? "bg-primary" : muted ? "bg-muted-foreground" : MARKER[flag.severity],
+      )}
+      aria-label={`Flag ${flag.number}`}
+    >
+      {flag.number}
+    </span>
+  )
+}
+
+function Thread({
+  flag,
+  onReply,
+  hint,
+}: {
+  flag: FlagView
+  onReply: (flagId: string, body: string) => Promise<Result>
+  hint?: string
+}) {
+  const [body, setBody] = useState("")
+  const [pending, startTransition] = useTransition()
+
+  function send() {
+    if (!body.trim() || pending) return
+    startTransition(async () => {
+      const result = await onReply(flag.id, body)
+      if (result.ok) setBody("")
+      else toast.error(result.error)
+    })
+  }
+
+  return (
+    <div className="flex flex-col gap-3 border-t px-4 py-3">
+      {flag.comments.map((c) => (
+        <div key={c.id} className="flex gap-2">
+          <PersonAvatar name={c.author} />
+          <div className="min-w-0">
+            <p className="text-xs">
+              <span className="font-medium">{c.author}</span>{" "}
+              <time className="text-muted-foreground" dateTime={c.createdAt} title={formatExact(c.createdAt)}>
+                {formatWhen(c.createdAt)}
+              </time>
+            </p>
+            <p className="text-[14px] leading-5 break-words whitespace-pre-wrap">{c.body}</p>
+          </div>
+        </div>
+      ))}
+      <form
+        className="flex flex-col gap-2"
+        onSubmit={(e) => {
+          e.preventDefault()
+          send()
+        }}
+      >
+        <Textarea
+          value={body}
+          onChange={(e) => setBody(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+              e.preventDefault()
+              send()
+            }
+          }}
+          placeholder={hint ?? "Reply…"}
+          aria-label={`Reply on flag ${flag.number}`}
+          maxLength={COMMENT_MAX}
+          rows={body ? 3 : 1}
+          className="min-h-8 resize-none bg-muted/60 text-[14px] leading-5"
+        />
+        {body.trim() ? (
+          <div className="flex justify-end">
+            <Button size="sm" type="submit" variant="secondary" disabled={pending}>
+              {pending ? "Sending…" : "Reply"}
+            </Button>
+          </div>
+        ) : null}
+      </form>
+    </div>
   )
 }
 
@@ -166,5 +455,15 @@ export function NotChecked({ children }: { children: ReactNode }) {
       <SearchCheckIcon className="size-5" aria-hidden />
       <p>{children}</p>
     </div>
+  )
+}
+
+/** "To add a flag, select text in the ad." */
+export function AddFlagHint() {
+  return (
+    <span className="inline-flex items-center gap-1.5">
+      <PenLineIcon className="size-3.5" aria-hidden />
+      To add a flag, select text in the ad
+    </span>
   )
 }

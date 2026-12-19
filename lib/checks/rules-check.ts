@@ -110,7 +110,10 @@ export async function checkVersionWithRules(submissionId: string, versionId: str
           flag_id: id,
           version_id: versionId,
           quoted_text: finding.quote,
-          location: finding.start === null ? null : { start: finding.start, end: finding.end },
+          location:
+            finding.start === null
+              ? null
+              : { type: "text", field: "body", start: finding.start, end: finding.end },
           match_kind: "new" as const,
         })),
       )

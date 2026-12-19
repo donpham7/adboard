@@ -345,4 +345,13 @@
   .flag-marker[data-severity="medium"] { background: var(--warning-solid); }
   .flag-marker[data-severity="low"] { background: var(--info-solid); }
   .flag-marker[data-active] { background: var(--primary); }
+  /* Dismissed, fixed or no longer applies, shown only with "Show closed". */
+  .flag-highlight[data-closed] {
+    background: var(--highlight-muted);
+    text-decoration-color: var(--muted-foreground);
+    text-decoration-style: dotted;
+  }
+  .flag-marker[data-closed] { background: var(--muted-foreground); }
+  .flag-highlight[data-closed][data-active] { outline: 2px solid var(--ring); }
+  .flag-marker[data-closed][data-active] { background: var(--primary); }
 }

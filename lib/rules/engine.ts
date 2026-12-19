@@ -53,6 +53,7 @@ export function rulesFor(rules: Rule[], scope: Scope): Rule[] {
     (r) =>
       r.active &&
       r.kind !== "ai" &&
+      r.kind !== "manual" &&
       applies(r.products, scope.product) &&
       applies(r.channels, scope.channel) &&
       applies(r.content_types, scope.contentType) &&
