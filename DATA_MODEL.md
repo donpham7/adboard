@@ -51,7 +51,6 @@ Every flag points at a rule: `rules ──< flags`. `product_terms` holds one ro
 | `flag_status` | `open`, `confirmed`, `dismissed`, `resolved`, `outdated` |
 | `match_kind` | `new`, `carried` |
 | `review_decision` | `approved`, `changes_requested`, `rejected` |
-| `notification_type` | `assigned`, `changes_requested`, `approved`, `rejected`, `comment`, `invited` |
 | `actor_kind` | `user`, `system` |
 
 ---
@@ -143,6 +142,7 @@ Within a visible workspace, users see all its folders, submissions, versions, fl
 - A folder's parent must be in the same workspace.
 - Folders are sorted by name.
 - Folders are optional: a submission can sit at the workspace root.
+- Not used by the app yet: folders are deferred.
 
 ---
 
@@ -380,19 +380,19 @@ All comments are visible to everyone who can see the submission, affiliates incl
 - `approved` requires no `open` or `confirmed` flags, and sets `submissions.approved_version_id`.
 
 ### `notifications`
-In-app only.
+One row per person to tell. The app shows each one once, as a toast.
 
 | Column | Type | Notes |
 |---|---|---|
 | `id` | uuid PK | |
 | `user_id` | uuid FK → `profiles` | recipient |
-| `type` | `notification_type` | |
-| `submission_id` | uuid FK → `submissions` | nullable |
-| `flag_id` | uuid FK → `flags` | nullable |
-| `actor_id` | uuid FK → `profiles` | who caused it (null = system) |
-| `payload` | jsonb | extra display data |
-| `read_at` | timestamptz | null = unread |
+| `title` | text | e.g. "Changes requested" |
+| `body` | text | e.g. "Priya Nair sent back “Holiday card email” with 2 issues." |
+| `url` | text | where the toast's Open button goes, e.g. `/submissions/…` |
+| `read_at` | timestamptz | set once the toast has been shown; null = not shown yet |
 | `created_at` | timestamptz | |
+
+- Only the server writes rows. Each person reads only their own and can set `read_at`.
 
 ### `audit_events`
 **Append-only.** The database rejects `UPDATE` and `DELETE` on this table.
@@ -506,4 +506,4 @@ Added in a later migration if and when drift monitoring is built:
 - `submission_versions.origin` (`submitter` / `drift_capture`) and `content_hash`
 - `review_decisions.content_hash`
 
-Also deferred: PDF audit export (CSV only for now).
+Also deferred: audit export (CSV or PDF).

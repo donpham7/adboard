@@ -13,7 +13,6 @@ Related docs: [PERSONAS.md](PERSONAS.md) · [ARCHITECTURE.md](ARCHITECTURE.md) �
 | Concept | What it is |
 |---|---|
 | **Workspace** | The access boundary. One internal ClearPath workspace for its own marketing, plus one per affiliate partner. |
-| **Folder** | Optional, nestable grouping inside a workspace. |
 | **Submission** | One marketing asset going through review (URL, rich text, email, PDF, or image). |
 | **Draft** | The editable working copy of a submission. Submitting it creates a new version. |
 | **Version** | An immutable snapshot of a submission's content (v1, v2, …). |
@@ -78,19 +77,11 @@ open ──▶ confirmed ──▶ resolved
 4. Invited users accept, sign in through Supabase, and land in their workspace.
 5. Access is enforced with Supabase row-level security, not only in the UI.
 
-### W2. Organize content in folders
-**Who:** Marketer, affiliate user (and anyone browsing a workspace)
-
-- Sidebar tree in the style of **Obsidian / Linear**: collapsible, nestable folders; submissions shown with a status dot.
-- Create, rename inline, drag and drop to move; breadcrumbs at the top.
-- **⌘K command palette** to jump to any folder, submission, or action.
-- Folders are optional — a submission can sit at the root of a workspace.
-
 ### W3. Create a submission and check before submitting
 **Who:** Marketer, affiliate user
 
 1. **New submission** → choose type: **URL**, **rich text**, **email** (paste HTML or upload `.eml`), **PDF**, or **image** (up to 10 MB).
-2. Choose the product (personal loan, credit card, mortgage prequalification), channel, and optional folder. This creates a **draft**.
+2. Choose the product (personal loan, credit card, mortgage prequalification) and channel. This creates a **draft**.
 3. For a URL, the page text is fetched with `fetchPageText(url)`.
 4. **Check** → runs the automated check (W4) on the draft; flags appear as highlights (text) or numbered boxes (PDF, image) beside a flags panel.
 5. Edit and re-check as often as needed. Draft checks are not audited and don't create real flags.
@@ -145,20 +136,11 @@ open ──▶ confirmed ──▶ resolved
 - Writes an **audit log** entry, including the final state of every flag.
 - Approvals do not expire.
 
-### W10. Affiliate scorecard
-**Who:** Affiliate Manager
-
-Per affiliate workspace:
-- First-time approval rate
-- Average revisions per submission
-- Top violation types
-- Volume and turnaround time
-
-### W11. Manager dashboard and audit export
+### W11. Manager throughput view
 **Who:** Compliance Manager
 
-- Volume, backlog, turnaround time, **first-time approval rate**, top violations, reviewer workload (charted with D3; exact metrics chosen later).
-- Export the audit trail as **CSV** for a workspace and date range.
+- Last 30 days, each number next to the 30 days before: ads reviewed (decisions made), median time from sent to decision, **first-time approval rate**, waiting now and the oldest wait.
+- A small table: decisions per reviewer and each one's median time.
 
 ---
 
@@ -183,14 +165,16 @@ Per affiliate workspace:
    - **Drifted** → store the live page as a new version, run W4 on it, show the diff, and put the submission back in the review queue.
    - **Unreachable** → record it and retry next sweep.
 3. The reviewer handles it like any review: request changes or approve the new text.
-4. Adds a **Drifted** saved view, drift notifications, and a drift count on the affiliate scorecard.
+4. Adds a **Drifted** saved view and drift notifications.
 
 ---
 
 ## Deferred
 
-- PDF exam packet export (CSV export only for now)
-- Email notifications (in-app only for now)
+- Folders and the ⌘K command palette
+- Affiliate scorecards
+- Audit export (CSV or PDF exam packet)
+- Email notifications (toasts only for now)
 - AI evaluation set
 - Pages that need JavaScript to render (headless browser or Exa)
 

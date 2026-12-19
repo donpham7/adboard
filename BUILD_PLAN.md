@@ -14,17 +14,16 @@ Related docs: [PERSONAS.md](PERSONAS.md) · [WORKFLOWS.md](WORKFLOWS.md) · [ARC
 | `/auth/invite` | Accept an invite and set a password (the invite email's link lands here) | New users |
 | `/` | Redirects to your home page by role | Everyone |
 | `/queue?view=self\|unassigned\|high-risk\|affiliates` | Review queue ordered by risk score; claim / assign | Compliance reviewer, compliance manager |
-| `/workspace/[workspaceId]` | Folder tree + submissions list (`?folder=`) | Marketer, affiliate user, anyone browsing |
+| `/workspace/[workspaceId]` | Submissions list | Marketer, affiliate user, anyone browsing |
 | `/submissions/[submissionId]` | Header (title, status, actions); `Version N ⌄` with Compare above the content; content on the left (highlights or numbered boxes); flags + threads on the right; Activity tab. **Draft mode** for submitters (edit, Check, Submit), **review mode** for reviewers (confirm, dismiss, add flag, request changes, approve, reject). | Everyone |
-| `/dashboard` | Manager metrics + audit CSV export | Compliance manager |
-| `/scorecards` | One row per affiliate workspace: first-time approval rate, revisions, top violations, turnaround | Affiliate manager (compliance can view) |
+| `/dashboard` | Throughput numbers for the last 30 days | Compliance manager |
 | `/settings` | One light page: members + roles, invite form, pending invites (revoke), create workspace / add member. A **Rules** tab (rules + product terms, W12) for compliance managers. Each role sees only what it can manage. | Compliance manager, affiliate manager |
 
-- **Modals:** new submission (type, product, channel, folder → opens the draft), invite user, dismiss reason, request changes.
-- **Popovers:** notifications (bell), version dropdown.
-- **Everywhere:** ⌘K command palette.
-- **App shell:** left sidebar with workspace switcher, saved views (compliance only), folder tree, role-based links (Dashboard, Scorecards, Settings), notifications bell and account at the bottom.
-- **Home by role:** reviewer / manager → `/queue`; marketer → internal workspace; affiliate user → their workspace; affiliate manager → `/scorecards`.
+- **Modals:** new submission (type, product, channel → opens the draft), invite user, dismiss reason, request changes.
+- **Popovers:** version dropdown.
+- **Toasts:** notifications, each with an Open button.
+- **App shell:** left sidebar with workspaces, saved views (compliance only), role-based links (Dashboard, Settings), and account at the bottom.
+- **Home by role:** reviewer / manager → `/queue`; marketer → internal workspace; affiliate user → their workspace; affiliate manager → `/settings`.
 
 Settings stays deliberately minimal; it isn't the focus.
 
@@ -43,9 +42,9 @@ Settings stays deliberately minimal; it isn't the focus.
 | 7 | **Claude in the pipeline** | Claude step between rules and save: a specific fix for each rule finding, plus findings for the AI rules; retries, "AI check didn't finish" with Try again; `check_runs` loses `stage` and gains `ai_status` (migration). The three "needs wording nearby" starter rules become AI rules written in plain words, and compliance managers can add their own AI rules in the Rules tab. | ✅ Done |
 | 8 | **Revise** | Version dropdown (`?v=N`), Compare word diff (`?compare=N`), carry-forward (rule flags by rule and words; Claude judges AI and reviewer flags), outdated flags under "Fixed in this version", back to the same reviewer | ✅ Done |
 | 9 | **Other content types** | URL (page fetcher), email (HTML / `.eml`), PDF, image | |
-| 10 | **Folders + ⌘K** | Folder tree, drag and drop, inline rename, command palette | |
-| 11 | **Reporting** | Manager dashboard, affiliate scorecards, audit CSV export, in-app notifications | |
-| 12 | **Polish** | Playwright E2E for the main workflow, invite management, final pass | |
+| 10 | **Folders + ⌘K** | Dropped; doesn't raise review throughput | Dropped |
+| 11 | **Throughput + notifications** | A small manager view at `/dashboard` (reviewed, median time to decision, first-time approval rate, waiting now, per-reviewer table; last 30 days against the 30 before). Toast notifications: the server writes `notifications` rows (title, text, link), the app polls every 30 seconds and shows each one once as a toast with an Open button (migration). | |
+| 12 | **Polish** | Playwright E2E for the main workflow, final pass | |
 
 Rich text goes first so the full review loop works early on the simplest input; the other content types plug into a pipeline that already works.
 

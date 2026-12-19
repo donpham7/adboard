@@ -31,11 +31,8 @@ Related docs: [PERSONAS.md](PERSONAS.md) · [WORKFLOWS.md](WORKFLOWS.md) · [REG
 | Components | **shadcn/ui on Base UI** (components copied into the repo, restyled) |
 | Styling | **Tailwind CSS v4** |
 | Animation | **Motion** |
-| ⌘K command palette | shadcn **Command** (cmdk) |
 | Rich text editor | **Tiptap** |
 | PDF rendering + text positions | **pdf.js** (via `react-pdf`) |
-| Charts | **D3** |
-| Folder tree drag and drop | **dnd-kit** |
 | Toasts | **Sonner** |
 | Icons | **Lucide** |
 
@@ -59,7 +56,7 @@ Related docs: [PERSONAS.md](PERSONAS.md) · [WORKFLOWS.md](WORKFLOWS.md) · [REG
 │   │    ├─ Rule engine (pure TS, deterministic)                     │
 │   │    └─ Claude review ──────────────────────────────────────────────▶ Claude API
 │   ├─ Page fetcher: fetchPageText(url)                              │
-│   └─ Audit export (CSV), metrics                                   │
+│   └─ Throughput metrics                                            │
 └──────────────────────────────┬─────────────────────────────────────┘
                                │
 ┌───────────────────────────── Supabase ─────────────────────────────┐
@@ -212,7 +209,7 @@ Not part of the MVP; the tables and columns it needs are listed under "Deferred"
 - **Enforced with Row-Level Security** in Postgres, never only in the UI. The Supabase service-role key is used **only on the server**.
 
 ### What affiliates see
-- Their own workspaces, folders, and submissions
+- Their own workspaces and submissions
 - Flags, suggested fixes, and **all comments** on their submissions (there are no private/internal notes)
 - The **full activity history** of their own submissions
 - Status and decisions
@@ -241,8 +238,8 @@ Affiliates are full users of the product, not an afterthought: transparency mean
 
 ## 11. Notifications
 
-- **In-app only** for v1 (email notifications may come later if needed).
-- Events: invited, assigned to you, changes requested, approved, rejected, new comment on a flag thread. (Drift notifications come with drift monitoring.)
+- **Toasts only.** The server writes a notification (title, text, link) for each person to tell; the app polls every 30 seconds and shows each one once as a toast with an **Open** button.
+- Sent when: a submission is assigned to you; a new version is sent for your review; your submission gets changes requested, approved, or rejected; someone comments on a flag thread you're in. Nobody is notified of their own action. (Drift notifications come with drift monitoring.)
 
 ---
 
@@ -269,8 +266,8 @@ The full action list is in [DATA_MODEL.md](DATA_MODEL.md). Drift events are adde
 
 ## 13. Reporting and exports
 
-- Metrics are computed in Postgres (SQL views) and charted with **D3**. Which metrics to show is decided later; candidates include volume, backlog, turnaround time, first-time approval rate, top violations, reviewer workload, and per-affiliate scorecards.
-- **Exports:** audit trail as **CSV**, filtered by workspace and date range. A formatted **PDF exam packet** (as Coverbase and others offer) is deferred.
+- One manager page with throughput numbers in plain figures: ads reviewed, median time from sent to decision, first-time approval rate, waiting now and the oldest wait, and decisions per reviewer, for the last 30 days against the 30 before.
+- Affiliate scorecards, charts, and audit export (CSV or PDF exam packet) are deferred.
 
 ---
 
@@ -279,7 +276,7 @@ The full action list is in [DATA_MODEL.md](DATA_MODEL.md). Drift events are adde
 - **Light mode**, with the **feel and speed of Linear and Obsidian**.
 - **Optimistic UI** for mutations; **skeletons** while loading; **Motion** transitions between views.
 - **Modals and popovers over side sheets.**
-- **Navigation first:** a sidebar tree (workspaces → folders → submissions), breadcrumbs, and a **⌘K command palette**. Only a **few keyboard shortcuts**.
+- **Navigation first:** a sidebar (workspaces, saved views) and breadcrumbs. Only a **few keyboard shortcuts**.
 - **Saved views** for reviewers (e.g. My queue, Unassigned, High risk, Affiliates), ordered by the 1–10 **risk score**.
 - The full page map is defined separately.
 
@@ -375,7 +372,9 @@ Seeded once so the product isn't empty; everything after that is created in the 
 |---|---|
 | **Drift monitoring** (hourly sweep, pg_cron, Vault secret, drift tables) | Least connected to reviewer throughput; built last if at all |
 | **Prompt caching** | Cost/latency optimization; add once checks work |
-| **PDF exam packet** | CSV export covers "audit-ready and exportable" |
-| **Email notifications** | In-app notifications first |
+| **Audit export** (CSV or PDF exam packet) | The audit trail is kept in the database; export it when needed |
+| **Email notifications** | Toast notifications first |
+| **Folders + ⌘K command palette** | Organizing, not reviewing; doesn't raise throughput |
+| **Affiliate scorecards** | Indirect effect on throughput |
 | **AI evaluation set** | Build the product first; rule snapshots on check runs make it possible later |
 | **JavaScript-rendered pages** (headless browser / Exa) | Plain fetch first |
