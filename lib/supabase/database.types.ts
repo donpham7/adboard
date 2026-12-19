@@ -457,6 +457,9 @@ isOneToOne: false
                            },
 "start_next_review":
 { Args: Record<PropertyKey, never>; Returns: string
+                           },
+"submit_draft":
+{ Args: { "p_note"?: string,"p_submission_id": string }; Returns: string
                            }
           }
           Enums: {

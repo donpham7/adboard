@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import {
   addableToPartnerWorkspace,
+  canCreateSubmissions,
   canManagePeople,
   canSeeDashboard,
   canSeeScorecards,
@@ -85,5 +86,11 @@ describe("who sees which pages", () => {
       "compliance_reviewer",
       "affiliate_manager",
     ])
+  })
+})
+
+describe("who sends work for review", () => {
+  it("lets marketers and partner staff create submissions", () => {
+    expect(ALL.filter(canCreateSubmissions)).toEqual(["marketer", "affiliate_user"])
   })
 })

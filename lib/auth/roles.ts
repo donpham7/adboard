@@ -25,6 +25,14 @@ export function isCompliance(role: Role) {
   return role === "compliance_reviewer" || role === "compliance_manager"
 }
 
+/**
+ * Who writes marketing and sends it for review: marketers and partner users.
+ * Compliance staff review; affiliate managers look after partners.
+ */
+export function canCreateSubmissions(role: Role) {
+  return role === "marketer" || role === "affiliate_user"
+}
+
 /** Who sees /settings (and the Settings link). */
 export function canManagePeople(role: Role) {
   return role === "compliance_manager" || role === "affiliate_manager"

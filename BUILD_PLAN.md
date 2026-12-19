@@ -37,7 +37,7 @@ Settings stays deliberately minimal; it isn't the focus.
 |---|---|---|---|
 | 1 | **Foundation** | Next.js app, UI stack, Supabase helpers, CI; local database with all tables, RLS, storage, seed, pgTAP tests | ✅ Done |
 | 2 | **Auth + app shell** | Sign in, accept invite, sidebar, home by role, light `/settings` (invite by copyable link, add existing users to a workspace, members), typed Supabase clients. **First deploy to Vercel** with the cloud database migrated and evaluator logins created. | ✅ Done — live at https://adboard-self.vercel.app |
-| 3 | **Submit (rich text only)** | New-submission modal, Tiptap draft editor with autosave, Submit → v1 → In Review | |
+| 3 | **Submit (rich text only)** | New-submission modal, Tiptap draft editor with autosave, Submit → v1 → In Review | ✅ Done |
 | 4 | **Rule engine + check pipeline** | Rule catalog + product terms config, Stage 1 rules, flags panel with highlights, risk score refreshed | |
 | 5 | **Review** | Queue views, claim / assign, confirm / dismiss / add flag, comment threads, request changes / approve / reject, activity history | |
 | 6 | **AI stage** | Claude check runs async with polling and retries; AI flags appear alongside rule flags | |
