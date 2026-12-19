@@ -147,6 +147,18 @@ describe("activity feed sentences", () => {
     ])
   })
 
+  it("says who suggested wording for a flag", () => {
+    expect(sentences([event("flag.wording_changed", { flag_id: "f2" })])).toEqual([
+      "Priya Nair suggested wording for flag 2: Promises guaranteed approval",
+    ])
+  })
+
+  it("says when Claude wrote the wording for a flag a reviewer added", () => {
+    expect(
+      sentences([event("flag.wording_changed", { flag_id: "f2", actor_id: null, actor_kind: "system", metadata: { by: "claude" } })]),
+    ).toEqual(["Claude suggested wording for flag 2: Promises guaranteed approval"])
+  })
+
   it("falls back to 'a flag' and 'Someone' when it can't name them", () => {
     expect(
       sentences([

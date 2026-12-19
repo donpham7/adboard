@@ -187,12 +187,12 @@ Shared by `submission_drafts` and `submission_versions`. Which ones are used dep
 |---|---|---|
 | `rich_text` | jsonb | `rich_text` (Tiptap document JSON) |
 | `email_subject` | text | `email` |
-| `email_html` | text | `email` (pasted HTML, or parsed from an uploaded `.eml`) |
+| `email_html` | text | `email` (pasted HTML, or read from a `.eml` file in the browser; the file isn't kept) |
 | `source_url` | text | `url` |
-| `file_path` | text | `pdf`, `image`, and uploaded `.eml` (storage **path**, never a signed URL) |
+| `file_path` | text | `pdf`, `image` (storage **path**, never a signed URL) |
 | `file_name` | text | original file name |
 | `file_mime` | text | sniffed content type |
-| `file_size` | integer | bytes (images ≤ 10 MB) |
+| `file_size` | integer | bytes (PDFs ≤ 25 MB, images ≤ 5 MB) |
 
 ### `submission_drafts`
 The editable working copy. "Check before submit" runs against it.
@@ -201,10 +201,13 @@ The editable working copy. "Check before submit" runs against it.
 |---|---|---|
 | `submission_id` | uuid PK, FK → `submissions` | one draft per submission |
 | *content columns* | | see above |
+| `extracted_text` | text | the words read from its web page, email, PDF or image; null until read |
 | `updated_at` | timestamptz | |
 
 - Created when a submission is created; on submit, its content is copied into a new version.
-- After `changes_requested`, the draft is refilled from the latest version so the submitter can edit and resubmit.
+- `extracted_text` is read as soon as the content is added, so the writer sees it and Check and Send don't read it again. Only the server sets it; when the writer changes the content the database clears it, so it always belongs to the content that's there. Sending copies it to the version's `extracted_text`.
+- After `changes_requested`, the draft is refilled from the latest version (its words included) so the submitter can edit and resubmit.
+- Sending calls `submit_draft(submission_id, note, version_id)`. The server picks the new version's id first and copies a PDF or image into that version's folder, then passes the id, so the version's `file_path` points at its own copy. The function refuses a draft with no content for its type.
 
 ### `submission_versions`
 Immutable snapshots.
@@ -222,7 +225,7 @@ Immutable snapshots.
 | `created_at` | timestamptz | |
 
 - **Content columns never change** (enforced by a trigger).
-- `extracted_text` and `position_map` may be **set once** after creation, because image text extraction finishes asynchronously.
+- `extracted_text` and `position_map` may be **set once** after creation, by the server, when the version's text is read.
 
 ---
 
@@ -304,7 +307,8 @@ One issue and its discussion thread. A flag persists across versions.
 | `submission_id` | uuid FK → `submissions` | not null |
 | `rule_id` | text FK → `rules` | not null |
 | `explanation` | text | not null; why *this* content breaks the rule |
-| `suggested_fix` | text | rewrite suggestion |
+| `suggested_fix` | text | wording that fixes it: replaces the flagged words, or is added when something is missing; at most 1,000 characters |
+| `suggested_fix_by` | uuid FK → `profiles` | the reviewer who wrote or edited `suggested_fix`; null when it came from the rule, the check, or Claude. Set by the database |
 | `source` | `flag_source` | `rule`, `ai`, or `manual` |
 | `status` | `flag_status` | default `open` |
 | `dismiss_reason` | text | required when `status = dismissed` |
@@ -321,6 +325,11 @@ One issue and its discussion thread. A flag persists across versions.
 - The system sets `outdated` when an `open` or `confirmed` flag is gone from a new version. A `dismissed` or `resolved` flag that is gone keeps its status.
 - A submission cannot be approved while any of its flags is `open` or `confirmed`.
 
+**Suggested wording rules**
+- Reviewers can change `suggested_fix` only while the submission is `in_review`, and never on an `outdated` flag. Blank wording is stored as null.
+- Re-running the AI check never overwrites wording a reviewer wrote.
+- When a reviewer adds a flag, Claude writes its `suggested_fix` (only if no reviewer has written one meanwhile). `suggested_fix_by` stays null, and the audit event is `flag.wording_changed` with no actor and `metadata.by = "claude"`.
+
 ### `flag_occurrences`
 Where a flag appears in each version. One flag can appear in several versions at different positions.
 
@@ -332,14 +341,11 @@ Where a flag appears in each version. One flag can appear in several versions at
 | `location` | jsonb | see shapes below |
 | `match_kind` | `match_kind` | `new` (first seen here) or `carried` (matched from the previous version) |
 
-**`location` shapes**
+**`location` shape**
 ```json
-{ "type": "text",  "field": "body", "start": 120, "end": 168 }
-{ "type": "text",  "field": "email_subject", "start": 0, "end": 24 }
-{ "type": "pdf",   "page": 2, "rects": [{ "x": 72, "y": 410, "w": 210, "h": 14 }] }
-{ "type": "image", "box": { "x": 340, "y": 88, "w": 400, "h": 52 } }
+{ "type": "text", "field": "body", "start": 120, "end": 168 }
 ```
-PDF coordinates come from pdf.js; image boxes are pixel coordinates on the original image.
+Character positions in the version's `extracted_text`, for every content type; null when the quoted words couldn't be found in the text. (Shapes for boxes on a PDF page or image would be added with that viewer.)
 
 **Carry-forward on a new version**
 - Rule flags: same `rule_id` + same normalized quote → `carried`.
@@ -418,7 +424,7 @@ One row per person to tell. The app shows each one once, as a toast.
 |---|---|
 | Submissions | `submission.created`, `submission.submitted`, `submission.version_created`, `submission.withdrawn`, `submission.deleted_draft`, `submission.moved` |
 | Checks | `check.started`, `check.completed`, `check.failed`, `check.retried` |
-| Flags | `flag.created`, `flag.confirmed`, `flag.dismissed`, `flag.reopened`, `flag.resolved`, `flag.outdated`, `flag.comment_added` |
+| Flags | `flag.created`, `flag.confirmed`, `flag.dismissed`, `flag.reopened`, `flag.resolved`, `flag.outdated`, `flag.comment_added`, `flag.wording_changed` |
 | Review | `submission.claimed`, `submission.assigned`, `review.changes_requested`, `review.approved`, `review.rejected` |
 | Access | `user.invited`, `invitation.revoked`, `user.joined`, `user.role_changed`, `user.removed`, `workspace.created`, `workspace.member_added`, `workspace.member_removed` |
 | Organization | `folder.created`, `folder.renamed`, `folder.moved`, `folder.deleted` |
@@ -449,14 +455,14 @@ The review queue is ordered by `risk_score` (highest first), then by submission 
 | Item | Where |
 |---|---|
 | **Saved views** (My queue, Unassigned, High risk, Affiliates) | Code, as query filters |
-| **Metrics** | SQL views, added once metrics are chosen |
+| **Metrics** | The `throughput(p_days)` function, for compliance managers only: what the manager dashboard shows |
 
 ---
 
 ## 9. File storage
 
 - One **private** bucket: `submission-files`.
-- Paths: `{workspace_id}/{submission_id}/{draft | version_id}/{file_name}`.
+- Paths: `{workspace_id}/{submission_id}/{draft | version_id}/{file_name}`. Files upload from the browser to the `draft` folder and are copied to the version's folder when it's sent.
 - Tables store the **path**; files are viewed through short-lived **signed URLs** generated on demand.
 - Storage access policies mirror workspace visibility (§2).
 
@@ -470,6 +476,9 @@ Enforced in the database:
 - `(submission_id, version_number)` is unique.
 - `folders.parent_id` and `submissions.folder_id` must belong to the same workspace.
 - `flags.dismiss_reason` is required when `status = dismissed`.
+- `flags.suggested_fix` changes only while the submission is in review, and records who changed it.
+- `submission_drafts.extracted_text` is set only by the server and cleared when the content changes.
+- A check run still `running` 10 minutes after it started counts as stopped: it no longer blocks approval.
 - `risk_score` is between 1 and 10.
 - `rules` rows can't be deleted.
 - Row-Level Security on every table, following §2.

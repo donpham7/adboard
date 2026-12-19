@@ -1,0 +1,26 @@
+From: ClearPath Marketing <marketing@clearpath.example>
+To: customer@example.com
+Subject: =?UTF-8?Q?Your_rate_is_waiting_=E2=80=94_check_today?=
+Date: Thu, 17 Dec 2026 09:00:00 -0500
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="b1"
+
+--b1
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 7bit
+
+Plain version: Rates from 7.99% APR.
+--b1
+Content-Type: text/html; charset=utf-8
+Content-Transfer-Encoding: quoted-printable
+
+<html><head><style>.x{color:red}</style></head><body>
+<div style=3D"display:none">Pre-approved offers inside&nbsp;&zwnj;&nbsp;&zwnj;</d=
+iv>
+<table><tr><td><h1>Borrow up to $40,000</h1></td></tr>
+<tr><td><p>Rates from 7.99% APR*. It&#8217;s fast &amp; easy.</p>
+<p><a href=3D"https://clearpath.example/apply">Check your rate</a></p></td></tr>
+<tr><td><p style=3D"font-size:9px">*APR ranges from 7.99% to 35.99%. Subject to credit approval.</p></td></tr></table>
+<img src=3D"https://clearpath.example/logo.png" alt=3D"ClearPath logo">
+</body></html>
+--b1--

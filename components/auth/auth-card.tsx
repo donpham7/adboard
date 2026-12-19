@@ -1,6 +1,6 @@
 import { Logo } from "@/components/brand/logo"
 
-/** The centered sign-in layout: logo, card, footnote (design/screens/login.html). */
+/** The centered sign-in layout: logo, card, footnote. */
 export function AuthCard({
   children,
   footer,

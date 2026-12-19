@@ -4,6 +4,8 @@ import {
   CheckIcon,
   ChevronRightIcon,
   CircleCheckIcon,
+  CopyIcon,
+  Loader2Icon,
   MessageSquareIcon,
   PenLineIcon,
   RotateCcwIcon,
@@ -35,6 +37,27 @@ const MARKER: Record<FlagView["severity"], string> = {
 
 type Result = { ok: true } | { ok: false; error: string }
 
+/** A reviewer writing the suggested wording, with Claude's help. */
+export type WordingEditing = {
+  onSave: (flagId: string, wording: string) => Promise<Result>
+  onSuggest: (flagId: string) => Promise<{ ok: true; wording: string } | { ok: false; error: string }>
+  /** Flags Claude is writing wording for right now (just added by a reviewer). */
+  drafting?: ReadonlySet<string>
+}
+
+/** What the writer can do with suggested wording while fixing their ad. */
+export type WordingUse =
+  /** Text ads: put the wording into the copy. */
+  | {
+      kind: "apply"
+      onUse: (flag: VersionFlag) => void
+      /** Swaps the wording back for the flagged words. */
+      onRestore?: (flag: VersionFlag) => void
+      applied: ReadonlySet<string>
+    }
+  /** Ads made outside Adboard: copy it, to fix the original. */
+  | { kind: "copy" }
+
 /** What a reviewer can do to flags. Leave it out for people who only read. */
 export type FlagActions = {
   onConfirm: (id: string) => void
@@ -63,6 +86,8 @@ export function FlagsPanel({
   activity,
   gone = [],
   readOnly = false,
+  wording,
+  wordingUse,
 }: {
   flags: VersionFlag[]
   selectedId: string | null
@@ -89,6 +114,10 @@ export function FlagsPanel({
   gone?: VersionFlag[]
   /** Threads can be read but not replied to, e.g. on an earlier version. */
   readOnly?: boolean
+  /** Lets a reviewer write the suggested wording. */
+  wording?: WordingEditing
+  /** Lets the writer use the suggested wording. */
+  wordingUse?: WordingUse
 }) {
   const [tab, setTab] = useState<"flags" | "activity">("flags")
   const [showClosed, setShowClosed] = useState(false)
@@ -187,6 +216,8 @@ export function FlagsPanel({
                       threads={Boolean(onReply)}
                       onReply={readOnly ? undefined : onReply}
                       replyHint={replyHint}
+                      wording={readOnly ? undefined : wording}
+                      wordingUse={wordingUse}
                     />
                   </li>
                 ))}
@@ -256,6 +287,8 @@ function FlagCard({
   threads,
   onReply,
   replyHint,
+  wording,
+  wordingUse,
 }: {
   flag: VersionFlag
   selected: boolean
@@ -269,6 +302,8 @@ function FlagCard({
   /** The reply box; leave out to only read the thread. */
   onReply?: (flagId: string, body: string) => Promise<Result>
   replyHint?: string
+  wording?: WordingEditing
+  wordingUse?: WordingUse
 }) {
   const closed = showStatus && isClosed(flag.status)
   const tag = gone ? <CheckIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden /> : null
@@ -341,18 +376,21 @@ function FlagCard({
         </span>
       </button>
 
+      {gone ? null : (
+        <SuggestedWording
+          flag={flag}
+          selected={selected}
+          editing={wording && flag.status !== "dismissed" ? wording : undefined}
+          use={wordingUse}
+        />
+      )}
+
       {selected ? (
         <div className="flex flex-col gap-3 px-4 pb-3 pl-10">
           {flag.status === "dismissed" && flag.dismissReason ? (
             <div className="rounded-md bg-muted px-3 py-2">
               <p className="text-xs text-muted-foreground">Why it was dismissed</p>
               <p className="mt-0.5 text-[14px] leading-5 whitespace-pre-wrap">{flag.dismissReason}</p>
-            </div>
-          ) : null}
-          {flag.suggestedFix ? (
-            <div className="rounded-md bg-muted px-3 py-2">
-              <p className="text-xs text-muted-foreground">Suggested wording</p>
-              <p className="mt-0.5 text-[14px] leading-5">{flag.suggestedFix}</p>
             </div>
           ) : null}
           {flag.citation ? (
@@ -407,6 +445,173 @@ function FlagCard({
 
       {selected && showComments ? <Thread flag={flag} onReply={onReply} hint={replyHint} /> : null}
     </article>
+  )
+}
+
+/**
+ * The wording that fixes a flag: shown on the card, written or improved by the reviewer
+ * (with Claude's help), and used or copied by the writer.
+ */
+function SuggestedWording({
+  flag,
+  selected,
+  editing,
+  use,
+}: {
+  flag: VersionFlag
+  selected: boolean
+  editing?: WordingEditing
+  use?: WordingUse
+}) {
+  const [draft, setDraft] = useState<string | null>(null)
+  const [asking, setAsking] = useState(false)
+  const [saving, startSaving] = useTransition()
+  const fix = flag.suggestedFix
+
+  async function ask() {
+    if (!editing || asking) return
+    setAsking(true)
+    const result = await editing.onSuggest(flag.id)
+    setAsking(false)
+    if (result.ok) setDraft(result.wording)
+    else toast.error(result.error)
+  }
+
+  function save() {
+    if (!editing || draft === null) return
+    startSaving(async () => {
+      const result = await editing.onSave(flag.id, draft)
+      if (result.ok) setDraft(null)
+      else toast.error(result.error)
+    })
+  }
+
+  // Claude is writing it, just after the reviewer added the flag.
+  if (editing?.drafting?.has(flag.id) && draft === null) {
+    return (
+      <div className="mx-4 mb-3 ml-10 flex items-center gap-2 rounded-md bg-muted px-3 py-2 text-xs text-muted-foreground">
+        <Loader2Icon className="size-3.5 animate-spin" aria-hidden />
+        Claude is writing suggested wording…
+      </div>
+    )
+  }
+
+  // The reviewer is writing or changing it.
+  if (editing && draft !== null) {
+    return (
+      <div className="mx-4 mb-3 ml-10 flex flex-col gap-2 rounded-md border bg-background p-2">
+        <label htmlFor={`wording-${flag.id}`} className="text-xs text-muted-foreground">
+          Suggested wording {flag.quote ? "(replaces the flagged words)" : "(added to the ad)"}
+        </label>
+        <Textarea
+          id={`wording-${flag.id}`}
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          maxLength={1000}
+          rows={3}
+          disabled={asking}
+          autoFocus
+          className="text-[14px] leading-5"
+        />
+        <div className="flex flex-wrap items-center gap-1">
+          <Button size="sm" variant="ghost" onClick={() => void ask()} disabled={asking || saving}>
+            <SparklesIcon />
+            {asking ? "Asking Claude…" : "Suggest with Claude"}
+          </Button>
+          <span className="ml-auto flex gap-1">
+            <Button size="sm" variant="ghost" onClick={() => setDraft(null)} disabled={saving}>
+              Cancel
+            </Button>
+            <Button size="sm" variant="primary" onClick={save} disabled={asking || saving}>
+              {saving ? "Saving…" : "Save wording"}
+            </Button>
+          </span>
+        </div>
+      </div>
+    )
+  }
+
+  if (!fix) {
+    // Only reviewers, on the open card, are offered a way to add it.
+    if (!editing || !selected) return null
+    return (
+      <div className="mx-4 mb-3 ml-10 flex flex-wrap items-center gap-1">
+        <Button size="sm" variant="secondary" onClick={() => setDraft("")}>
+          <PenLineIcon />
+          Write suggested wording
+        </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={asking}
+          onClick={async () => {
+            setDraft("")
+            await ask()
+          }}
+        >
+          <SparklesIcon />
+          {asking ? "Asking Claude…" : "Suggest with Claude"}
+        </Button>
+      </div>
+    )
+  }
+
+  const applied = use?.kind === "apply" && use.applied.has(flag.id)
+
+  return (
+    <div className="mx-4 mb-3 ml-10 rounded-md bg-muted px-3 py-2">
+      <p className="text-xs text-muted-foreground">
+        Suggested wording{flag.suggestedBy ? ` · by ${flag.suggestedBy}` : null}
+        {flag.quote ? null : " · to add"}
+      </p>
+      <p className={cn("mt-0.5 text-[14px] leading-5 whitespace-pre-wrap", !selected && "line-clamp-3")}>{fix}</p>
+      {use || editing ? (
+        <div className="mt-2 flex flex-wrap items-center gap-1">
+          {use?.kind === "apply" ? (
+            applied ? (
+              <>
+                <span className="flex items-center gap-1 text-xs text-muted-foreground">
+                  <CheckIcon className="size-3.5" aria-hidden />
+                  In your copy now
+                </span>
+                {use.onRestore && flag.quote ? (
+                  <Button size="sm" variant="ghost" className="ml-auto" onClick={() => use.onRestore?.(flag)}>
+                    <RotateCcwIcon />
+                    Put back the original
+                  </Button>
+                ) : null}
+              </>
+            ) : (
+              <Button size="sm" variant="secondary" onClick={() => use.onUse(flag)}>
+                <CheckIcon />
+                {flag.quote ? "Use this wording" : "Add to my copy"}
+              </Button>
+            )
+          ) : null}
+          {use?.kind === "copy" ? (
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => {
+                void navigator.clipboard.writeText(fix).then(
+                  () => toast.success("Wording copied"),
+                  () => toast.error("Couldn’t copy. Select the wording and copy it yourself."),
+                )
+              }}
+            >
+              <CopyIcon />
+              Copy wording
+            </Button>
+          ) : null}
+          {editing && selected ? (
+            <Button size="sm" variant="ghost" onClick={() => setDraft(fix)}>
+              <PenLineIcon />
+              Edit wording
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
   )
 }
 

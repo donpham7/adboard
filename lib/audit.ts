@@ -18,6 +18,7 @@ export type AuditAction =
   | "flag.reopened"
   | "flag.outdated"
   | "flag.comment_added"
+  | "flag.wording_changed"
   | "submission.claimed"
   | "submission.assigned"
   | "review.changes_requested"

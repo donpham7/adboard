@@ -1,7 +1,6 @@
 import {
   BarChart3Icon,
   Building2Icon,
-  GaugeIcon,
   InboxIcon,
   OctagonAlertIcon,
   SettingsIcon,
@@ -107,13 +106,10 @@ export async function Sidebar() {
           />
         ))}
 
-        {canSeeDashboard(user.role) || user.role === "affiliate_manager" ? (
+        {canSeeDashboard(user.role) ? (
           <>
             <NavSection>Reports</NavSection>
-            {canSeeDashboard(user.role) ? (
-              <NavLink href="/dashboard" icon={<BarChart3Icon />} label="Dashboard" />
-            ) : null}
-            <NavLink href="/scorecards" icon={<GaugeIcon />} label="Partner scorecards" />
+            <NavLink href="/dashboard" icon={<BarChart3Icon />} label="Dashboard" />
           </>
         ) : null}
       </nav>

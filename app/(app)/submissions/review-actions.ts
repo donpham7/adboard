@@ -2,11 +2,17 @@
 
 import { refresh } from "next/cache"
 
+import { AI_MODEL, wordingWithClaude } from "@/lib/ai/claude"
+import { WORDING_MAX } from "@/lib/ai/wording"
 import { recordAudit, type AuditAction } from "@/lib/audit"
+import type { ProductTerms } from "@/lib/rules/engine"
 import { isCompliance } from "@/lib/auth/roles"
 import { getCurrentUser, type CurrentUser } from "@/lib/auth/session"
+import { notifyAssigned, notifyComment, notifyDecision } from "@/lib/notifications/notify"
+import { prefillSentBackDraft } from "@/lib/review/prefill"
 import { parseComment, parseReason } from "@/lib/review/validate"
 import { parseNote, isUuid } from "@/lib/submissions/validate"
+import { createAdminClient } from "@/lib/supabase/admin"
 import { createClient } from "@/lib/supabase/server"
 
 // Review actions (step 5). Writes go through the person's own client, so the database's
@@ -118,6 +124,7 @@ export async function assignSubmission(submissionId: string, assigneeId: string 
     submissionId,
     metadata: { from: s.assignee_id, to: assigneeId },
   })
+  if (assigneeId && assigneeId !== user.id) await notifyAssigned(submissionId, assigneeId, user.id)
   refresh()
   return { ok: true }
 }
@@ -189,7 +196,7 @@ export async function addFlag(input: {
   start: number | null
   end: number | null
   note: string
-}): Promise<ActionResult> {
+}): Promise<{ ok: true; flagId: string } | { ok: false; error: string }> {
   const user = await reviewer()
   if (!user) return { ok: false, error: NOT_ALLOWED }
   if (!isUuid(input.submissionId)) return { ok: false, error: GONE }
@@ -259,7 +266,7 @@ export async function addFlag(input: {
     metadata: { rule_id: rule.id, source: "manual" },
   })
   refresh()
-  return { ok: true }
+  return { ok: true, flagId }
 }
 
 /** A reply on a flag. Anyone who can see the submission can reply, partners included. */
@@ -275,7 +282,11 @@ export async function addComment(flagId: string, body: string): Promise<ActionRe
   const s = await submissionInfo(supabase, flag.submission_id)
   if (!s) return { ok: false, error: GONE }
 
-  const { error } = await supabase.from("flag_comments").insert({ flag_id: flagId, author_id: user.id, body: parsed.text })
+  const { data: comment, error } = await supabase
+    .from("flag_comments")
+    .insert({ flag_id: flagId, author_id: user.id, body: parsed.text })
+    .select("id")
+    .single()
   if (error) return { ok: false, error: "Couldn’t send your reply. Try again." }
   await recordAudit({
     action: "flag.comment_added",
@@ -284,8 +295,161 @@ export async function addComment(flagId: string, body: string): Promise<ActionRe
     submissionId: s.id,
     flagId,
   })
+  await notifyComment(flagId, comment.id, user.id)
   refresh()
   return { ok: true }
+}
+
+// ---------------------------------------------------------------------------
+// Suggested wording
+// ---------------------------------------------------------------------------
+
+const FLAG_GONE = "This flag can’t be found."
+
+/** A flag a reviewer may still change: on a submission in review, and not outdated. */
+async function editableFlag(supabase: Supabase, flagId: string) {
+  if (!isUuid(flagId)) return { ok: false as const, error: FLAG_GONE }
+  const { data: flag } = await supabase
+    .from("flags")
+    .select("id, rule_id, explanation, suggested_fix, suggested_fix_by, source, status, submission_id")
+    .eq("id", flagId)
+    .maybeSingle()
+  if (!flag) return { ok: false as const, error: FLAG_GONE }
+  if (flag.status === "outdated") return { ok: false as const, error: "This flag no longer applies." }
+  const s = await submissionInfo(supabase, flag.submission_id)
+  if (!s) return { ok: false as const, error: GONE }
+  if (s.status !== "in_review") {
+    return { ok: false as const, error: "Wording can only change while the submission is in review." }
+  }
+  return { ok: true as const, flag, s }
+}
+
+type EditableFlag = Extract<Awaited<ReturnType<typeof editableFlag>>, { ok: true }>["flag"]
+
+/** Asks Claude for wording that fixes this flag, given the version's words and the product's terms. */
+async function claudeWording(supabase: Supabase, flag: EditableFlag, submissionId: string, versionId: string) {
+  const [{ data: sub }, { data: version }, { data: occurrence }, { data: rule }] = await Promise.all([
+    supabase.from("submissions").select("product, channel").eq("id", submissionId).maybeSingle(),
+    supabase.from("submission_versions").select("extracted_text").eq("id", versionId).maybeSingle(),
+    supabase
+      .from("flag_occurrences")
+      .select("quoted_text")
+      .eq("flag_id", flag.id)
+      .eq("version_id", versionId)
+      .maybeSingle(),
+    supabase.from("rules").select("title, description, regulation, citation").eq("id", flag.rule_id).maybeSingle(),
+  ])
+  if (!sub || !rule) return { ok: false as const, error: FLAG_GONE }
+  const { data: terms } = await supabase.from("product_terms").select("terms").eq("product", sub.product).maybeSingle()
+
+  return wordingWithClaude({
+    text: version?.extracted_text ?? "",
+    quote: occurrence?.quoted_text ?? null,
+    rule,
+    explanation: flag.explanation,
+    current: flag.suggested_fix,
+    scope: { product: sub.product, channel: sub.channel },
+    terms: (terms?.terms ?? null) as ProductTerms | null,
+  })
+}
+
+/**
+ * Right after a reviewer adds a flag: Claude writes wording that fixes it, in place of the
+ * rule's general wording. Saved as Claude's (no author), and never over wording a reviewer
+ * has written meanwhile.
+ */
+export async function draftFlagWording(flagId: string): Promise<ActionResult> {
+  const user = await reviewer()
+  if (!user) return { ok: false, error: NOT_ALLOWED }
+
+  const supabase = await createClient()
+  const found = await editableFlag(supabase, flagId)
+  if (!found.ok) return found
+  const { flag, s } = found
+  if (flag.source !== "manual" || flag.suggested_fix_by !== null || !s.current_version_id) return { ok: true }
+
+  const result = await claudeWording(supabase, flag, s.id, s.current_version_id)
+  if (!result.ok) return { ok: false, error: "Claude couldn’t write wording for this flag. Write it yourself, or ask again." }
+  if (result.wording === flag.suggested_fix) return { ok: true }
+
+  const { data: saved } = await createAdminClient()
+    .from("flags")
+    .update({ suggested_fix: result.wording })
+    .eq("id", flag.id)
+    .is("suggested_fix_by", null)
+    .eq("status", flag.status)
+    .select("id")
+    .maybeSingle()
+  if (!saved) return { ok: true }
+
+  await recordAudit({
+    action: "flag.wording_changed",
+    actorId: null,
+    workspaceId: s.workspace_id,
+    submissionId: s.id,
+    versionId: s.current_version_id,
+    flagId: flag.id,
+    before: { suggested_fix: flag.suggested_fix },
+    after: { suggested_fix: result.wording },
+    metadata: { by: "claude", model: AI_MODEL },
+  })
+  refresh()
+  return { ok: true }
+}
+
+/** Saves the wording the writer will see on this flag. Blank removes it. */
+export async function saveSuggestedWording(flagId: string, wording: string): Promise<ActionResult> {
+  const user = await reviewer()
+  if (!user) return { ok: false, error: NOT_ALLOWED }
+  const text = wording.trim()
+  if (text.length > WORDING_MAX) return { ok: false, error: "Keep it under 1,000 characters." }
+
+  const supabase = await createClient()
+  const found = await editableFlag(supabase, flagId)
+  if (!found.ok) return found
+  const { flag, s } = found
+  if ((flag.suggested_fix ?? "") === text) return { ok: true }
+
+  const { error } = await supabase
+    .from("flags")
+    .update({ suggested_fix: text || null })
+    .eq("id", flagId)
+  if (error) return { ok: false, error: "Couldn’t save the wording. Try again." }
+
+  await takeIfUnassigned(supabase, user, s)
+  await recordAudit({
+    action: "flag.wording_changed",
+    actorId: user.id,
+    workspaceId: s.workspace_id,
+    submissionId: s.id,
+    versionId: s.current_version_id ?? undefined,
+    flagId,
+    before: { suggested_fix: flag.suggested_fix },
+    after: { suggested_fix: text || null },
+  })
+  refresh()
+  return { ok: true }
+}
+
+/**
+ * Asks Claude for wording that fixes this flag. Nothing is saved: the reviewer edits it and
+ * saves it themselves.
+ */
+export async function suggestWording(
+  flagId: string,
+): Promise<{ ok: true; wording: string } | { ok: false; error: string }> {
+  const user = await reviewer()
+  if (!user) return { ok: false, error: NOT_ALLOWED }
+
+  const supabase = await createClient()
+  const found = await editableFlag(supabase, flagId)
+  if (!found.ok) return found
+  const { flag, s } = found
+  if (!s.current_version_id) return { ok: false, error: GONE }
+
+  const result = await claudeWording(supabase, flag, s.id, s.current_version_id)
+  if (!result.ok) return { ok: false, error: "Claude couldn’t suggest wording right now. Try again, or write it yourself." }
+  return result
 }
 
 // ---------------------------------------------------------------------------
@@ -349,16 +513,21 @@ export async function decide(
     }
   }
 
+  // Sent back: the writer's copy comes back with the suggested wording already in it.
+  const prefilled = decision === "changes_requested" ? await prefillSentBackDraft(submissionId, versionId) : 0
+
   await supabase.rpc("refresh_risk_score", { p_submission_id: submissionId })
   await takeIfUnassigned(supabase, user, s)
+  const metadata = { ...(text ? { note: text } : {}), ...(prefilled ? { wording_put_in: prefilled } : {}) }
   await recordAudit({
     action: DECISION_AUDIT[decision],
     actorId: user.id,
     workspaceId: s.workspace_id,
     submissionId,
     versionId,
-    metadata: text ? { note: text } : undefined,
+    metadata: Object.keys(metadata).length ? metadata : undefined,
   })
+  await notifyDecision(submissionId, decision, user.id)
   refresh()
   return { ok: true }
 }

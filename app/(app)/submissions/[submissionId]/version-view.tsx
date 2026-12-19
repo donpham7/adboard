@@ -8,15 +8,23 @@ import { toast } from "sonner"
 import { Banner } from "@/components/common/banner"
 import { RichTextEditor, type TextSelection } from "@/components/editor/rich-text-editor"
 import { DecisionButtons } from "@/components/submissions/decision-buttons"
-import { AddFlagHint, FlagsPanel } from "@/components/submissions/flags-panel"
+import { AddFlagHint, FlagsPanel, type WordingEditing } from "@/components/submissions/flags-panel"
 import { Button } from "@/components/ui/button"
 import { flagsToHighlights } from "@/lib/checks/flag-view"
 import { decisionState, isClosed, nextToReview, reviewProgress, type FlagStatus } from "@/lib/review/decision-state"
 import type { VersionFlag } from "@/lib/review/flag-history"
-import { holdDecision, pendingSubmissionIds } from "@/lib/review/pending-decisions"
 import { toTextRange, type RichTextDoc, type TextSegment } from "@/lib/rich-text/doc"
 
-import { addComment, addFlag, decide, setFlagStatus, startNextReview } from "../review-actions"
+import {
+  addComment,
+  addFlag,
+  decide,
+  draftFlagWording,
+  saveSuggestedWording,
+  setFlagStatus,
+  startNextReview,
+  suggestWording,
+} from "../review-actions"
 import { AddFlagDialog, ReasonDialog, RequestChangesDialog, type RuleOption } from "./review-dialogs"
 
 export type ReviewSetup = {
@@ -104,6 +112,30 @@ export function VersionView({
     return flagsToHighlights(shown, segments)
   }, [optimisticFlags, segments, selectedId])
 
+  // Flags a reviewer just added, while Claude writes their wording.
+  const [drafting, setDrafting] = useState<ReadonlySet<string>>(() => new Set())
+  const wording = useMemo<WordingEditing>(
+    () => ({ onSave: saveSuggestedWording, onSuggest: suggestWording, drafting }),
+    [drafting],
+  )
+  // Asks Claude once the new flag's card is on screen. Asked sooner, React would hold back
+  // the card (and its "writing…" state) until Claude had finished.
+  const asked = useRef(new Set<string>())
+  useEffect(() => {
+    for (const flagId of drafting) {
+      if (asked.current.has(flagId) || !optimisticFlags.some((f) => f.id === flagId)) continue
+      asked.current.add(flagId)
+      void draftFlagWording(flagId).then((drafted) => {
+        setDrafting((prev) => {
+          const next = new Set(prev)
+          next.delete(flagId)
+          return next
+        })
+        if (!drafted.ok) toast.error(drafted.error)
+      })
+    }
+  }, [drafting, optimisticFlags])
+
   const progress = reviewProgress(optimisticFlags)
   const state = decisionState(progress, checkRunning)
   const confirmed = optimisticFlags.filter((f) => f.status === "confirmed")
@@ -152,25 +184,20 @@ export function VersionView({
     : undefined
 
   // ---------------------------------------------------------------------------
-  // Decisions: held for a few seconds (Undo) while the next submission opens.
+  // Decisions: saved right away, then the next submission opens.
   // ---------------------------------------------------------------------------
 
-  function decideAndMoveOn(decision: "approved" | "changes_requested" | "rejected", note: string, message: string) {
+  async function decideAndMoveOn(decision: "approved" | "changes_requested" | "rejected", note: string, message: string) {
     setDeciding(true)
-    holdDecision({
-      submissionId,
-      message,
-      save: () => decide(submissionId, versionId, decision, note),
-      onUndo: () => router.push(`/submissions/${submissionId}`),
-      onFailed: (error) =>
-        toast.error(`“${title}” wasn’t saved: ${error}`, {
-          duration: 10000,
-          action: { label: "Open it", onClick: () => router.push(`/submissions/${submissionId}`) },
-        }),
-    })
-    void startNextReview(pendingSubmissionIds()).then((next) =>
-      router.push(next ? `/submissions/${next}` : "/queue"),
-    )
+    const result = await decide(submissionId, versionId, decision, note)
+    if (!result.ok) {
+      setDeciding(false)
+      toast.error(result.error)
+      return
+    }
+    toast.success(message)
+    const next = await startNextReview()
+    router.push(next ? `/submissions/${next}` : "/queue")
   }
 
   // ---------------------------------------------------------------------------
@@ -267,7 +294,7 @@ export function VersionView({
             state={state}
             hasNext={review.hasNext}
             busy={deciding}
-            onApprove={() => decideAndMoveOn("approved", "", `Approved “${title}”`)}
+            onApprove={() => void decideAndMoveOn("approved", "", `Approved “${title}”`)}
             onRequestChanges={() => setChangesOpen(true)}
             onReject={() => setRejectOpen(true)}
           />
@@ -319,6 +346,7 @@ export function VersionView({
           empty={empty}
           showStatus
           actions={actions}
+          wording={review ? wording : undefined}
           onReply={addComment}
           replyHint={replyHint}
           banner={banner}
@@ -357,7 +385,7 @@ export function VersionView({
             onSubmit={async (reason) => {
               if (!reason.trim()) return { ok: false, error: "Say why it’s rejected." }
               setRejectOpen(false)
-              decideAndMoveOn("rejected", reason, `Rejected “${title}”`)
+              void decideAndMoveOn("rejected", reason, `Rejected “${title}”`)
               return { ok: true }
             }}
           />
@@ -368,7 +396,7 @@ export function VersionView({
             submitterName={review.submitterName}
             onSubmit={(note) => {
               setChangesOpen(false)
-              decideAndMoveOn("changes_requested", note, `Sent changes back to ${review.submitterName}`)
+              void decideAndMoveOn("changes_requested", note, `Sent changes back to ${review.submitterName}`)
             }}
           />
           <AddFlagDialog
@@ -381,11 +409,12 @@ export function VersionView({
             onSubmit={async (ruleId, note) => {
               if (!adding) return { ok: false, error: "Select the words again." }
               const result = await addFlag({ submissionId, ruleId, start: adding.start, end: adding.end, note })
-              if (result.ok) {
-                setAdding(null)
-                toast.success("Flag added")
-              }
-              return result
+              if (!result.ok) return result
+              setAdding(null)
+              toast.success("Flag added")
+              // Claude writes wording that fixes it; the card says so meanwhile.
+              setDrafting((prev) => new Set(prev).add(result.flagId))
+              return { ok: true }
             }}
           />
         </>

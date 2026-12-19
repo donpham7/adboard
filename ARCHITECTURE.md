@@ -32,7 +32,8 @@ Related docs: [PERSONAS.md](PERSONAS.md) · [WORKFLOWS.md](WORKFLOWS.md) · [REG
 | Styling | **Tailwind CSS v4** |
 | Animation | **Motion** |
 | Rich text editor | **Tiptap** |
-| PDF rendering + text positions | **pdf.js** (via `react-pdf`) |
+| PDF text | **unpdf** (server); Claude for scanned pages |
+| Web page and email text | **node-html-parser** (server), **postal-mime** (`.eml`, in the browser) |
 | Toasts | **Sonner** |
 | Icons | **Lucide** |
 
@@ -74,28 +75,33 @@ When drift monitoring is built (deferred, §7), it adds a `/api/cron/drift` rout
 
 ## 3. Content ingestion
 
-Every submission, whatever its type, is converted into **text plus a position map** back to the original. Rules, AI, diffs, and highlights all work on that one representation.
+Every submission, whatever its type, becomes **plain text**. Rules, Claude, diffs, and highlights all work on that one text.
 
-| Type | Input | Text extraction | Position map |
-|---|---|---|---|
-| **URL** | A web page URL | `fetchPageText(url)` (see §7) | Character offsets in the extracted text |
-| **Rich text** | Tiptap WYSIWYG editor | Editor content as text | Character offsets |
-| **Email** | Paste HTML **or** upload a `.eml` file | Parse subject + body; HTML → text | Character offsets (subject and body) |
-| **PDF** | Upload | **pdf.js** text items | Page number + coordinates per text item |
-| **Image** | Upload (PNG, JPG, etc., **max 10 MB**) | **Claude** reads the text in the image | **Pixel bounding boxes** returned by Claude |
+| Type | Input | How we get the text |
+|---|---|---|
+| **Rich text** | Tiptap WYSIWYG editor | The editor's text |
+| **Web page** | A public web address | The page's readable text (§7), read when the address is added (**Read the page again** re-reads it) |
+| **Email** | Paste the HTML **or** choose a `.eml` file (read in the browser) | The subject line, then the email's text |
+| **PDF** | Upload, up to **25 MB** and 100 pages | The PDF's own text (unpdf); for a scan with no text, **Claude** reads the pages |
+| **Image** | Upload PNG, JPEG, GIF or WebP, up to **5 MB** (Claude's limit) | **Claude** reads every word in the image, fine print included |
 
-**Images:** resize the image to the size Claude processes *before* sending, ask for **absolute pixel coordinates**, then scale boxes back to the original. (Claude's PDF coordinates are not reliable, which is why PDFs use pdf.js instead.)
-
-**URLs needing JavaScript to render:** plain fetch for now. If needed later, swap in a headless browser or Exa behind the same `fetchPageText` interface.
+- **Files** (PDFs and images) upload from the browser straight to the draft's folder in storage, since they're too big to pass through the server. When a version is sent, the file is copied into that version's own folder, so a later draft can't change what was reviewed.
+- **Words are read when the content is added** and kept with the draft; the writer sees them straight away, and Check and Send use them instead of reading again. A PDF with real text takes a second or two; an image or a scanned PDF takes a few seconds while Claude reads it (a long scan can take a minute).
+- **Known gaps:** web page text includes the page's menus and footer, and text hidden with styles is still read.
+- **Pages needing JavaScript to render:** plain fetch for now. If needed later, swap in a headless browser behind the same `fetchPageText` interface.
 
 ### How flags are displayed
 
 | Type | Display |
 |---|---|
-| Text, email, URL | **Inline highlights** on the flagged text |
-| PDF, image | **Numbered boxes** drawn over the page or image |
+| Rich text | **Inline highlights** on the copy |
+| Web page, email, PDF, image | **Inline highlights** on "the words we checked", with the original above it: a link to the page, the email as designed (in a sandboxed preview), a link to the PDF, or the image itself |
 
-In every case, a **flags panel** sits beside the content. **Clicking a flag scrolls to and selects its highlight or box, and clicking a highlight or box selects its flag.**
+In every case, a **flags panel** sits beside the content. **Clicking a flag scrolls to and selects its highlight, and clicking a highlight selects its flag.** (Numbered boxes drawn on the PDF page or image itself aren't built; every type uses the text view.)
+
+When an ad is sent back, the writer sees the same highlights: in their draft for rich text, and on the words the reviewer checked for the other types.
+
+Requesting changes on rich text puts each confirmed flag's suggested wording into the draft on the server, using the flag's saved position or finding its words again. Words that cross into the next paragraph, or overlap a fix already placed, are skipped. If this fails, the request for changes still goes through.
 
 ---
 
@@ -109,11 +115,13 @@ Submission content
   → Save        all flags at once, risk score, one audit event
 ```
 
-- **One run, one result.** Send for review and Check for issues wait for the whole run, about 5–15 seconds, and show "Checking…" until it's done. The writer and the reviewer see every flag at once; nothing arrives later.
+- **One run, one result.** Every flag is saved at once when the run finishes, about 5–15 seconds; nothing arrives in pieces.
+- **Sending doesn't wait for the check.** The run is recorded as running, Send returns straight away, and the rules and Claude run after the reply (Next.js `after()`). The page shows "Checking for issues…" and refreshes every 2 seconds until the run is done. Check for issues, which only the writer sees, still waits for its result.
+- **A check still running after 10 minutes counts as stopped** (the server ended mid-check): the page shows it didn't finish, and it no longer blocks approval.
 - **Check run states:** `running → done | failed`.
 - **If Claude fails** after up to 3 attempts, the run still saves the rule flags with each rule's general wording and is marked as AI not finished. The panel says "The AI check didn't finish" with **Try again**. The submission is sent either way.
 - **Draft checks** run the same pipeline on the saved draft, Claude included, so writers see exactly what compliance will see. Their results are kept only on the draft check run, overwritten each time, and are **never audited or turned into real flags**.
-- A reviewer who opens a submission in the few seconds before its check finishes sees "Checking…".
+- A reviewer who opens a submission before its check finishes sees "Checking for issues…"; Approve waits for it.
 - On every **new version**, the full pipeline re-runs (see §6).
 
 ### Rule engine
@@ -175,14 +183,13 @@ Submission content
 
 ## 7. Page fetcher and drift monitoring
 
-### `lib/page-fetch` — `fetchPageText(url) → { text, hash }`
-1. **SSRF guard:** block localhost, private and link-local IPs (including after DNS resolution and redirects)
-2. **Fetch:** timeout, response size limit, redirect limit
-3. **Extract main content:** `@mozilla/readability` + `jsdom`
-4. **Normalize:** collapse whitespace, strip volatile content
-5. **Hash** the normalized text
+### `lib/content/fetch-page` — `fetchPageText(url) → { text, finalUrl, title }`
+1. **SSRF guard:** http or https only, regular ports, no login details in the address, and every address the name resolves to must be public; checked again on every redirect. Known gap: DNS rebinding (the name is resolved for the check and again when connecting).
+2. **Fetch:** 10-second deadline, 3 MB limit, at most 5 redirects
+3. **Extract the readable text:** HTML parsed with node-html-parser, leaving out scripts and styles
+4. **Normalize:** collapse whitespace
 
-Used by submission ingestion (URL type) now, and by drift monitoring later.
+Used by web page submissions now, and by drift monitoring later (which will add a hash of the text).
 
 ### Drift monitoring — *deferred, built last*
 Not part of the MVP; the tables and columns it needs are listed under "Deferred" in [DATA_MODEL.md](DATA_MODEL.md). When built:
@@ -220,10 +227,10 @@ Affiliates are full users of the product, not an afterthought: transparency mean
 
 ## 9. File storage
 
-- One **private bucket** (`submission-files`) for images, PDFs, and `.eml` files.
+- One **private bucket** (`submission-files`) for images and PDFs. Emails are stored as their subject and HTML in the database; a `.eml` file is read in the browser and not kept.
 - The database stores the **object path**, never a signed URL.
 - Files are viewed through **short-lived signed URLs** generated on demand.
-- **Validation:** real file type (content sniffing, not just the extension), max size (images 10 MB).
+- **Validation:** file type and size are checked in the browser before upload and again on the server before reading (PDFs 25 MB, images 5 MB).
 
 ---
 
@@ -291,8 +298,7 @@ lib/
   checks/               pipeline orchestration (extract → rules → AI)
   rules/                rule engine (rules themselves are in the database)
   ai/                   Claude client, prompts, structured output schema
-  page-fetch/           fetchPageText (SSRF guard, Readability, normalize, hash)
-  extract/              per-type text + position extraction (text, email, PDF, image)
+  content/              text from each type: web page (SSRF guard), email, PDF, image
   diff/                 version diffing
   supabase/             server/client helpers (@supabase/ssr)
 supabase/
@@ -325,7 +331,7 @@ When drift monitoring is built, its cron secret goes in Vercel (app side) and **
 - **Unit tests** (~85% coverage, behavior-led): rule engine, normalization, pipeline logic, flag carry-forward, diffing, page fetcher (SSRF guard).
 - **Integration tests:** whole workflows (submit → check → review → revise → approve) with Claude mocked. They test **workflows**, not UI positions.
 - **Access-control tests:** RLS behavior (e.g. affiliate A cannot read affiliate B's submissions).
-- **End-to-end:** one Playwright flow through the main workflow.
+- **End-to-end:** one Playwright flow through the main workflow (`pnpm test:e2e`, against the local stack in the installed Chrome): send, confirm a flag, ask Claude for wording, send back, use the wording, send again, approve.
 
 ---
 

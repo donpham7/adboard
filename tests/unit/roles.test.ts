@@ -5,7 +5,6 @@ import {
   canCreateSubmissions,
   canManagePeople,
   canSeeDashboard,
-  canSeeScorecards,
   homePath,
   invitableRoles,
   isCompliance,
@@ -26,8 +25,8 @@ describe("home page by role", () => {
     expect(homePath("compliance_manager", null)).toBe("/queue")
   })
 
-  it("sends the affiliate manager to partner scorecards", () => {
-    expect(homePath("affiliate_manager", null)).toBe("/scorecards")
+  it("sends the affiliate manager to settings, where partner workspaces live", () => {
+    expect(homePath("affiliate_manager", null)).toBe("/settings")
   })
 
   it("sends marketers and partner users to their workspace", () => {
@@ -78,14 +77,6 @@ describe("who sees which pages", () => {
 
   it("shows the dashboard to the compliance manager only", () => {
     expect(ALL.filter(canSeeDashboard)).toEqual(["compliance_manager"])
-  })
-
-  it("shows scorecards to compliance staff and the affiliate manager", () => {
-    expect(ALL.filter(canSeeScorecards)).toEqual([
-      "compliance_manager",
-      "compliance_reviewer",
-      "affiliate_manager",
-    ])
   })
 })
 

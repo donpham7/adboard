@@ -40,6 +40,8 @@ type Props = {
    * screen) when someone selects text, and with null when the selection goes away.
    */
   onSelectText?: (selection: TextSelection | null) => void
+  /** Receives the editor once it's ready, for changes made from outside (e.g. using wording). */
+  editorRef?: { current: Editor | null }
 }
 
 export type TextSelection = { from: number; to: number; rect: DOMRect }
@@ -55,6 +57,7 @@ export function RichTextEditor({
   activeId = null,
   onSelectHighlight,
   onSelectText,
+  editorRef,
 }: Props) {
   const editor = useEditor({
     extensions: [...richTextExtensions, FlagHighlights],
@@ -71,6 +74,14 @@ export function RichTextEditor({
     },
     onUpdate: ({ editor }) => onChange?.(editor.getJSON() as RichTextDoc),
   })
+
+  useEffect(() => {
+    if (!editorRef) return
+    editorRef.current = editor
+    return () => {
+      editorRef.current = null
+    }
+  }, [editor, editorRef])
 
   useEffect(() => {
     if (!editor || !onSelectHighlight) return

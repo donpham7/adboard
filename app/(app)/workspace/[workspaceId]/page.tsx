@@ -1,4 +1,4 @@
-import { Building2Icon, FolderOpenIcon, TypeIcon } from "lucide-react"
+import { Building2Icon, FolderOpenIcon } from "lucide-react"
 import type { Metadata } from "next"
 import Link from "next/link"
 import { notFound } from "next/navigation"
@@ -9,6 +9,7 @@ import { DataTable } from "@/components/common/data-table"
 import { EmptyState } from "@/components/common/empty-state"
 import { PageSkeleton } from "@/components/common/page-skeleton"
 import { PersonAvatar } from "@/components/common/person-avatar"
+import { ContentTypeIcon } from "@/components/submissions/content-type-icon"
 import { StatusBadge } from "@/components/submissions/status-badge"
 import { canCreateSubmissions, isCompliance } from "@/lib/auth/roles"
 import { getCurrentUser } from "@/lib/auth/session"
@@ -57,7 +58,7 @@ async function Workspace({
     supabase
       .from("submissions")
       .select(
-        `id, title, status, updated_at,
+        `id, title, status, content_type, updated_at,
          current:submission_versions!submissions_current_version_fk(version_number),
          sender:profiles!submissions_submitted_by_fkey(full_name, email)`,
       )
@@ -157,7 +158,7 @@ async function Workspace({
                       href={`/submissions/${row.id}`}
                       className="flex items-center gap-2 font-medium after:absolute after:inset-0"
                     >
-                      <TypeIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+                      <ContentTypeIcon type={row.content_type} className="size-4 shrink-0 text-muted-foreground" />
                       <span className="truncate">{row.title}</span>
                     </Link>
                   </td>

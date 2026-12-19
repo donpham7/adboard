@@ -17,6 +17,7 @@ export type ActivityIcon =
   | "fixed"
   | "outdated"
   | "comment"
+  | "wording"
   | "approved"
   | "changes"
   | "rejected"
@@ -188,6 +189,14 @@ export function toActivityItems(events: ActivityEvent[], ctx: ActivityContext): 
 
       case "flag.comment_added":
         return item("comment", `replied on ${flagName(event.flag_id)}`)
+
+      case "flag.wording_changed":
+        return item(
+          "wording",
+          system
+            ? `Claude suggested wording for ${flagName(event.flag_id)}`
+            : `suggested wording for ${flagName(event.flag_id)}`,
+        )
 
       case "submission.claimed":
         return item("claimed", "started reviewing")

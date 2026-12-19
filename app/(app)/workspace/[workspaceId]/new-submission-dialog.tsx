@@ -25,8 +25,18 @@ import {
   PRODUCT_LABEL,
   TITLE_MAX,
 } from "@/lib/submissions/labels"
+import { CONTENT_CHOICES } from "@/lib/submissions/content"
+import { cn } from "cn"
 
 import { createSubmission, type NewSubmissionState } from "../../submissions/actions"
+
+const NEXT_STEP: Record<string, string> = {
+  rich_text: "You’ll write or paste the copy on the next screen. It saves as you go.",
+  url: "You’ll add the page’s web address on the next screen.",
+  email: "You’ll paste the email or upload it on the next screen.",
+  pdf: "You’ll upload the PDF on the next screen.",
+  image: "You’ll upload the image on the next screen.",
+}
 
 /** Design: "New submission" is the workspace page's one primary button; the modal creates a draft. */
 export function NewSubmissionDialog({
@@ -70,6 +80,7 @@ function NewSubmissionForm({
     {},
   )
   const errors = state.fieldErrors ?? {}
+  const [kind, setKind] = useState(state.values?.contentType ?? "rich_text")
 
   return (
     <form action={formAction} className="contents" noValidate>
@@ -104,6 +115,33 @@ function NewSubmissionForm({
           autoFocus
         />
       </Field>
+
+      <fieldset className="flex flex-col gap-2">
+        <legend className="mb-2 text-[13px] font-medium">What are you sending?</legend>
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+          {CONTENT_CHOICES.map((c) => (
+            <label
+              key={c.type}
+              className={cn(
+                "flex cursor-pointer flex-col gap-0.5 rounded-lg border bg-card px-3 py-2.5 transition-colors hover:bg-muted/60",
+                "has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring",
+                kind === c.type && "border-foreground/70 bg-muted/60",
+              )}
+            >
+              <input
+                type="radio"
+                name="contentType"
+                value={c.type}
+                checked={kind === c.type}
+                onChange={() => setKind(c.type)}
+                className="sr-only"
+              />
+              <span className="text-[13px] font-medium">{c.label}</span>
+              <span className="text-xs leading-4 text-muted-foreground">{c.hint}</span>
+            </label>
+          ))}
+        </div>
+      </fieldset>
 
       <div className="grid grid-cols-2 gap-3">
         <Field label="Product" htmlFor="new-product" error={errors.product}>
@@ -145,7 +183,7 @@ function NewSubmissionForm({
       </div>
 
       <p className="text-muted-foreground">
-        You’ll write or paste the copy on the next screen. It saves as you go.
+        {NEXT_STEP[kind] ?? NEXT_STEP.rich_text}
       </p>
 
       <DialogFooter>

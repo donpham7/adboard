@@ -47,11 +47,6 @@ export function canSeeDashboard(role: Role) {
   return role === "compliance_manager"
 }
 
-/** Scorecards: the affiliate manager's page; compliance staff can view it too. */
-export function canSeeScorecards(role: Role) {
-  return role === "affiliate_manager" || isCompliance(role)
-}
-
 /**
  * Roles this person may invite. Mirrors private.can_invite in the database,
  * which is what actually enforces it.
@@ -97,7 +92,7 @@ export function homePath(role: Role, workspaceId: string | null): string {
     case "compliance_manager":
       return "/queue"
     case "affiliate_manager":
-      return "/scorecards"
+      return "/settings"
     case "marketer":
     case "affiliate_user":
       return workspaceId ? `/workspace/${workspaceId}` : "/no-workspace"

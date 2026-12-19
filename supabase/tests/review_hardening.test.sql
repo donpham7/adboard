@@ -30,9 +30,9 @@ update public.submissions set status = 'in_review', current_version_id = 'dddddd
 insert into public.check_runs (id, submission_id, version_id, scope, status, ai_status) values
   ('99999999-0000-4000-a000-000000000001', 'cccccccc-0000-4000-a000-000000000001',
    'dddddddd-0000-4000-a000-000000000001', 'version', 'running', 'running');
-insert into public.notifications (id, user_id, type, submission_id) values
-  ('88888888-0000-4000-a000-000000000001', 'aaaaaaaa-0000-4000-a000-000000000005', 'assigned',
-   'cccccccc-0000-4000-a000-000000000001');
+insert into public.notifications (id, user_id, title, body, url) values
+  ('88888888-0000-4000-a000-000000000001', 'aaaaaaaa-0000-4000-a000-000000000005', 'Assigned to you',
+   'Someone gave you “Asset” to review.', '/submissions/cccccccc-0000-4000-a000-000000000001');
 
 -- ---------------------------------------------------------------------------
 -- Affiliate user A: server-only data is read-only
@@ -71,8 +71,8 @@ select throws_ok(
   'users cannot write audit events'
 );
 select throws_ok(
-  $$insert into public.notifications (user_id, type, actor_id)
-    values ('aaaaaaaa-0000-4000-a000-000000000001', 'approved', 'aaaaaaaa-0000-4000-a000-000000000005')$$,
+  $$insert into public.notifications (user_id, title, body, url)
+    values ('aaaaaaaa-0000-4000-a000-000000000001', 'Approved', 'Fake approval', '/queue')$$,
   '42501', null,
   'users cannot send notifications'
 );

@@ -80,12 +80,12 @@ open ──▶ confirmed ──▶ resolved
 ### W3. Create a submission and check before submitting
 **Who:** Marketer, affiliate user
 
-1. **New submission** → choose type: **URL**, **rich text**, **email** (paste HTML or upload `.eml`), **PDF**, or **image** (up to 10 MB).
+1. **New submission** → choose type: **rich text**, **web page** (a public address), **email** (paste the HTML or choose a `.eml` file), **PDF** (up to 25 MB), or **image** (PNG, JPEG, GIF or WebP, up to 5 MB).
 2. Choose the product (personal loan, credit card, mortgage prequalification) and channel. This creates a **draft**.
-3. For a URL, the page text is fetched with `fetchPageText(url)`.
-4. **Check** → runs the automated check (W4) on the draft; flags appear as highlights (text) or numbered boxes (PDF, image) beside a flags panel.
+3. As soon as the page, email or file is added, its words are read and shown: a web page's readable text, an email's subject and text, a PDF's text (Claude reads scanned pages), or the words Claude reads in an image. That's what gets checked and sent. A web page can be read again if it has changed.
+4. **Check** → runs the automated check (W4) on the draft; flags appear as highlights on the text beside a flags panel. For a web page, email, PDF or image, the text sits under the original.
 5. Edit and re-check as often as needed. Draft checks are not audited and don't create real flags.
-6. **Submit** (with an optional note) → creates **v1**, runs the check, stores the flags, status becomes **In Review**.
+6. **Send for review** (with an optional note) → creates **v1** and returns straight away; status becomes **In Review**. The check runs in the background, and the ad shows "Checking for issues…" until it finishes and its flags are stored.
    - Submitting is allowed while flags remain; they become real flags for the reviewer to decide on.
 
 ### W4. Automated check (system)
@@ -110,21 +110,28 @@ open ──▶ confirmed ──▶ resolved
 ### W6. Review a submission
 **Who:** Compliance Reviewer
 
-1. Content on the left, flags on the right; clicking a flag selects its highlight or box, and clicking a highlight or box selects its flag.
+1. Content on the left, flags on the right; clicking a flag selects its highlight, and clicking a highlight selects its flag.
 2. For each flag: **confirm**, **dismiss** (reason required), or **comment** in its thread.
+   - Each flag shows its **suggested wording**: the words that would fix it. The check writes it; the reviewer can **edit** it, or ask Claude for it with **Suggest with Claude** and edit before saving. Wording a reviewer saved shows their name.
 3. **Add a flag manually** by selecting text, for anything the checks missed. Pick the rule it breaks, or **Something else** with an explanation.
+   - Claude writes suggested wording for it right away. The card says "Claude is writing suggested wording…" until it arrives. A reviewer can change it or write their own. Claude never replaces wording a reviewer wrote.
 4. Decide:
    - **Request changes**: needs at least one confirmed flag, and every flag reviewed. The submitter gets the confirmed flags and an optional note.
    - **Approve**: **blocked until every flag is closed** (resolved, dismissed, or outdated).
    - **Reject**: a hard no (e.g. the affiliate may not promote this product). Needs a reason.
-5. Each decision waits **6 seconds with Undo** while the next review opens.
+5. Each decision is saved right away and the next review opens.
 
 ### W7. Revise and resubmit
 **Who:** Marketer, affiliate user
 
-1. See the confirmed flags with suggested fixes; reply in the threads.
-2. Edit the draft (refilled from the latest version) and re-check if wanted.
-3. Submit → creates **v2**. All checks re-run:
+1. Open the ad: the draft is refilled from the latest version, and the panel lists the confirmed flags with the reviewer's note and each flag's **suggested wording**. Reply in the threads.
+   - Rich text: the draft comes back with each confirmed flag's suggested wording already in place of the flagged words, and marked. Wording for something missing is added at the end.
+   - Web page, email, PDF, image: these are fixed in the original, so nothing is put in; the **flagged words are marked**.
+2. Fix the copy:
+   - Rich text: check the wording that was put in. **Put back the original** returns a flag's flagged words, and **Use this wording** puts the suggestion back in (or **Add to my copy** when something is missing). Each change can be undone in the editor.
+   - Web page, email, PDF, image: the marks are on the words the reviewer checked, and **Copy wording** copies each suggestion to paste into the page, email or file.
+   - Re-check if wanted.
+3. Send → creates **v2** and returns straight away. All checks re-run in the background:
    - **Rule flags:** same rule + same quote → carried forward; gone → **outdated**.
    - **AI and reviewer-added flags:** the AI reports which previous flags are still present → carried forward; the rest → **outdated**. Flags a reviewer already dismissed keep that decision.
    - Carried flags **keep their thread**; new issues become new flags.
@@ -135,6 +142,12 @@ open ──▶ confirmed ──▶ resolved
 - Records the decision (who, when, which version) and sets the submission's approved version.
 - Writes an **audit log** entry, including the final state of every flag.
 - Approvals do not expire.
+
+### W10. Notifications
+**Who:** Everyone
+
+- The server writes a notification (title, text, link) when: an ad is assigned to you; a new version is sent for your review; your ad gets changes requested, approved, or rejected; someone comments on a flag thread you're in. Nobody is notified of their own action.
+- The app checks every 30 seconds and shows each new one once, as a toast with an **Open** button. There's no list of past notifications.
 
 ### W11. Manager throughput view
 **Who:** Compliance Manager

@@ -1,3 +1,4 @@
+import { locateQuote } from "@/lib/checks/locate-quote"
 import { toDocRange, type TextSegment } from "@/lib/rich-text/doc"
 import { isClosed, type FlagStatus } from "@/lib/review/decision-state"
 import type { Finding } from "@/lib/rules/engine"
@@ -22,6 +23,8 @@ export type FlagView = {
   dismissReason: string | null
   /** Who added it, for flags a reviewer added. */
   addedBy: string | null
+  /** Who wrote the suggested wording, when a reviewer did; null when it came from the check. */
+  suggestedBy: string | null
   comments: FlagComment[]
 }
 
@@ -72,6 +75,7 @@ export function findingsToFlags(
           status: "open" as const,
           dismissReason: null,
           addedBy: null,
+          suggestedBy: null,
           comments: [],
         },
       ]
@@ -98,5 +102,21 @@ export function flagsToHighlights(flags: FlagView[], segments: TextSegment[]): H
     return range
       ? [{ id: f.id, number: f.number, severity: f.severity, closed: isClosed(f.status), ...range }]
       : []
+  })
+}
+
+/**
+ * Finds each flag's words in a text that may have changed since the flag was made (a draft
+ * being fixed): where they were if they're still there, else where they are now, else nowhere.
+ */
+export function placeInText<T extends { quote: string | null; start: number | null; end: number | null }>(
+  flags: T[],
+  text: string,
+): T[] {
+  return flags.map((f) => {
+    if (!f.quote) return f
+    if (f.start !== null && f.end !== null && text.slice(f.start, f.end) === f.quote) return f
+    const at = locateQuote(text, f.quote)
+    return at ? { ...f, start: at.start, end: at.end } : { ...f, start: null, end: null }
   })
 }

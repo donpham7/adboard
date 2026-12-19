@@ -248,6 +248,21 @@ function aiEvents(
       ]
 }
 
+/** A version check that has started: recorded as running, so approval waits for it. */
+export type StartedCheck =
+  | {
+      ok: true
+      submissionId: string
+      versionId: string
+      workspaceId: string
+      runId: string
+      text: string
+      scope: Awaited<ReturnType<typeof loadScope>>["scope"]
+      rules: Awaited<ReturnType<typeof loadRules>>["rules"]
+      terms: Awaited<ReturnType<typeof loadRules>>["terms"]
+    }
+  | { ok: false }
+
 /**
  * Checks a version that was just sent for review: stores its text and positions, runs the
  * rules and Claude, writes a flag for each finding, and refreshes the risk score. Never
@@ -255,9 +270,17 @@ function aiEvents(
  * Claude doesn't finish, the rule flags are still saved with each rule's general wording.
  */
 export async function checkVersion(submissionId: string, versionId: string) {
+  await finishVersionCheck(await startVersionCheck(submissionId, versionId))
+}
+
+/**
+ * The quick first half of a version check, done before Send returns: stores the version's
+ * text and records the check as running. The rest (`finishVersionCheck`) runs after.
+ */
+export async function startVersionCheck(submissionId: string, versionId: string): Promise<StartedCheck> {
   const admin = createAdminClient()
-  let runId: string | null = null
   let workspaceId: string | null = null
+  let runId: string | null = null
 
   try {
     const loaded = await loadScope(admin, submissionId)
@@ -299,7 +322,20 @@ export async function checkVersion(submissionId: string, versionId: string) {
       .single()
     if (runError || !run) throw new Error(`couldn't start check: ${runError?.message}`)
     runId = run.id
+    return { ok: true, submissionId, versionId, workspaceId: loaded.workspaceId, runId: run.id, text, scope, rules, terms }
+  } catch (error) {
+    await checkFailed(admin, { submissionId, versionId, workspaceId, runId }, error)
+    return { ok: false }
+  }
+}
 
+/** The slow second half of a version check: rules, Claude, flags and the risk score. */
+export async function finishVersionCheck(check: StartedCheck) {
+  if (!check.ok) return
+  const admin = createAdminClient()
+  const { submissionId, versionId, workspaceId, runId, text, scope, rules, terms } = check
+
+  try {
     // Carry-forward: rule flags match on rule and words; Claude judges the AI and reviewer flags.
     const previous = await loadPreviousFlags(admin, submissionId, versionId)
     const byRules = matchRuleFlags(
@@ -350,19 +386,35 @@ export async function checkVersion(submissionId: string, versionId: string) {
       })),
     ])
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error)
-    console.error("check failed", submissionId, message)
-    if (runId) {
-      await admin
-        .from("check_runs")
-        .update({ status: "failed", ai_status: "failed", error: message, finished_at: new Date().toISOString() })
-        .eq("id", runId)
-    }
-    if (workspaceId) {
-      await recordAudits([
-        { action: "check.failed", actorId: null, workspaceId, submissionId, versionId, metadata: { error: message } },
-      ])
-    }
+    await checkFailed(admin, { submissionId, versionId, workspaceId, runId }, error)
+  }
+}
+
+/** Records a check that broke: the run is marked failed and the audit log says why. */
+async function checkFailed(
+  admin: Admin,
+  at: { submissionId: string; versionId: string; workspaceId: string | null; runId: string | null },
+  error: unknown,
+) {
+  const message = error instanceof Error ? error.message : String(error)
+  console.error("check failed", at.submissionId, message)
+  if (at.runId) {
+    await admin
+      .from("check_runs")
+      .update({ status: "failed", ai_status: "failed", error: message, finished_at: new Date().toISOString() })
+      .eq("id", at.runId)
+  }
+  if (at.workspaceId) {
+    await recordAudits([
+      {
+        action: "check.failed",
+        actorId: null,
+        workspaceId: at.workspaceId,
+        submissionId: at.submissionId,
+        versionId: at.versionId,
+        metadata: { error: message },
+      },
+    ])
   }
 }
 
@@ -379,7 +431,7 @@ export async function retryAiCheck(submissionId: string, versionId: string, acto
   // Claim the run: only one retry at a time, and only for a run whose AI check failed.
   const { data: run } = await admin
     .from("check_runs")
-    .update({ status: "running", ai_status: "running", error: null, finished_at: null })
+    .update({ status: "running", ai_status: "running", error: null, finished_at: null, started_at: new Date().toISOString() })
     .eq("version_id", versionId)
     .eq("scope", "version")
     .eq("status", "done")
@@ -399,7 +451,7 @@ export async function retryAiCheck(submissionId: string, versionId: string, acto
       admin.from("submission_versions").select("extracted_text").eq("id", versionId).single(),
       admin
         .from("flags")
-        .select("id, rule_id, explanation, suggested_fix, status, occurrences:flag_occurrences!inner(quoted_text, location, version_id)")
+        .select("id, rule_id, explanation, suggested_fix, suggested_fix_by, status, occurrences:flag_occurrences!inner(quoted_text, location, version_id)")
         .eq("submission_id", submissionId)
         .eq("source", "rule")
         .eq("occurrences.version_id", versionId),
@@ -419,7 +471,7 @@ export async function retryAiCheck(submissionId: string, versionId: string, acto
         explanation: f.explanation,
         suggestedFix: f.suggested_fix,
       }
-      return { id: f.id, status: f.status, finding }
+      return { id: f.id, status: f.status, reviewerWording: f.suggested_fix_by !== null, finding }
     })
 
     const step = await claudeStep(text, scope, terms, rules, ruleFlags.map((f) => f.finding))
@@ -432,7 +484,11 @@ export async function retryAiCheck(submissionId: string, versionId: string, acto
           f.status === "open"
             ? admin
                 .from("flags")
-                .update({ explanation: rewritten[i].explanation, suggested_fix: rewritten[i].suggestedFix })
+                .update({
+                  explanation: rewritten[i].explanation,
+                  // A reviewer's own wording stays.
+                  ...(f.reviewerWording ? {} : { suggested_fix: rewritten[i].suggestedFix }),
+                })
                 .eq("id", f.id)
                 .eq("status", "open")
             : null,
@@ -487,9 +543,13 @@ export type DraftCheck = { findings: CheckFinding[]; checkedAt: string; aiFinish
  * run (overwritten each time), never turned into flags or audited.
  */
 export async function checkDraftCopy(submissionId: string, doc: unknown): Promise<DraftCheck> {
+  return checkDraftText(submissionId, isRichTextDoc(doc) ? extractText(doc).text : "")
+}
+
+/** The same private preview for a web page, email, PDF or image: its words, already read. */
+export async function checkDraftText(submissionId: string, text: string): Promise<DraftCheck> {
   const admin = createAdminClient()
   const { scope } = await loadScope(admin, submissionId)
-  const text = isRichTextDoc(doc) ? extractText(doc).text : ""
   const { rules, terms } = await loadRules(admin, scope.product)
   const startedAt = new Date().toISOString()
   const { findings, ai } = await claudeStep(text, scope, terms, rules, runRules(text, rules, scope, terms))

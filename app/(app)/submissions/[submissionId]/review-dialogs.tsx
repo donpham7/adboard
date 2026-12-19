@@ -194,20 +194,23 @@ export function AddFlagDialog({
   const [note, setNote] = useState("")
   const [error, setError] = useState<string | null>(null)
   const [pending, startTransition] = useTransition()
+  // Opened from the page (not a trigger), so start fresh each time it opens.
+  const [wasOpen, setWasOpen] = useState(open)
+  if (open !== wasOpen) {
+    setWasOpen(open)
+    if (open) {
+      setError(null)
+      setRuleId("")
+      setNote("")
+    }
+  }
   const manual = rules.find((r) => r.id === ruleId)?.kind === "manual"
   const listed = [...rules.filter((r) => r.kind !== "manual"), ...rules.filter((r) => r.kind === "manual")]
 
   return (
     <Dialog
       open={open}
-      onOpenChange={(next) => {
-        onOpenChange(next)
-        if (next) {
-          setError(null)
-          setRuleId("")
-          setNote("")
-        }
-      }}
+      onOpenChange={onOpenChange}
     >
       <DialogContent>
         <form

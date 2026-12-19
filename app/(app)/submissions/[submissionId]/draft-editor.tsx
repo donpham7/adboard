@@ -6,8 +6,11 @@ import { toast } from "sonner"
 
 import { Banner } from "@/components/common/banner"
 import { Field } from "@/components/common/field"
+import type { Editor } from "@tiptap/react"
+
+import { flagHighlightsKey } from "@/components/editor/flag-highlights"
 import { RichTextEditor } from "@/components/editor/rich-text-editor"
-import { FlagsPanel, NoFlags, NotChecked } from "@/components/submissions/flags-panel"
+import { FlagsPanel, NoFlags, NotChecked, type WordingUse } from "@/components/submissions/flags-panel"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -25,9 +28,9 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { Textarea } from "@/components/ui/textarea"
-import { flagsToHighlights, type FlagView, type Highlight } from "@/lib/checks/flag-view"
+import { flagsToHighlights, placeInText, type FlagView, type Highlight } from "@/lib/checks/flag-view"
 import { formatTime } from "@/lib/format"
-import { extractText, isEmptyDoc, type RichTextDoc } from "@/lib/rich-text/doc"
+import { extractText, isEmptyDoc, toDocRange, type RichTextDoc } from "@/lib/rich-text/doc"
 import { NOTE_MAX } from "@/lib/submissions/labels"
 
 import { checkDraft, deleteDraft, saveDraft, submitDraft } from "../actions"
@@ -65,7 +68,7 @@ export function DraftEditor({
   canDelete: boolean
   title: string
   /** After a reviewer requested changes: what they confirmed, who, and their note. */
-  sentBack?: { flags: FlagView[]; by: string; note: string | null; versionNumber: number } | null
+  sentBack?: SentBack | null
 }) {
   const docRef = useRef(initialDoc)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -78,16 +81,20 @@ export function DraftEditor({
   const [empty, setEmpty] = useState(() => isEmptyDoc(initialDoc))
   const [sendOpen, setSendOpen] = useState(false)
   const [deleteOpen, setDeleteOpen] = useState(false)
-  const [check, setCheck] = useState<{
-    flags: FlagView[]
-    highlights: Highlight[]
-    checkedAt: string
-    aiFinished: boolean
-  } | null>(null)
+  const [check, setCheck] = useState<DraftCheckView | null>(null)
   const [checking, setChecking] = useState(false)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   // With changes requested, the panel starts on the reviewer's flags; a check switches it.
   const [panel, setPanel] = useState<"review" | "check">(sentBack?.flags.length ? "review" : "check")
+  const editorRef = useRef<Editor | null>(null)
+  // Flags whose suggested wording is now in the copy. When an ad is sent back, the server has
+  // usually put it in already.
+  const [prefilled] = useState(() => wordingAlreadyIn(sentBack, initialDoc))
+  const [applied, setApplied] = useState<ReadonlySet<string>>(prefilled)
+  // The sent-back flags' words (or the wording that replaced them), found in the copy as it is now.
+  const [reviewHighlights, setReviewHighlights] = useState<Highlight[]>(() =>
+    sentBackHighlights(sentBack, initialDoc, prefilled),
+  )
 
   const save = useCallback(async (): Promise<boolean> => {
     if (timer.current) {
@@ -128,6 +135,16 @@ export function DraftEditor({
 
   function onChange(doc: RichTextDoc) {
     docRef.current = doc
+    // Undoing a use takes it back out, so the card offers it again.
+    if (applied.size > 0) {
+      const text = extractText(doc).text
+      const fixes = new Map([...(sentBack?.flags ?? []), ...(check?.flags ?? [])].map((f) => [f.id, f.suggestedFix]))
+      const still = [...applied].filter((id) => {
+        const fix = fixes.get(id)
+        return fix ? text.includes(fix) : false
+      })
+      if (still.length !== applied.size) setApplied(new Set(still))
+    }
     dirty.current = true
     setEmpty(isEmptyDoc(doc))
     setSaveState("unsaved")
@@ -152,6 +169,7 @@ export function DraftEditor({
     }
     setSelectedId(null)
     setPanel("check")
+    setApplied((prev) => new Set([...prev].filter((id) => !id.startsWith("draft-"))))
     setCheck({
       flags: result.flags,
       highlights: flagsToHighlights(result.flags, extractText(doc).segments),
@@ -159,6 +177,74 @@ export function DraftEditor({
       aiFinished: result.aiFinished,
     })
   }
+
+  function showPanel(next: "review" | "check") {
+    if (next === "review") setReviewHighlights(sentBackHighlights(sentBack, docRef.current, applied))
+    setSelectedId(null)
+    setPanel(next)
+  }
+
+  /** Redraws the reviewer's marks on the copy as it is now: the flagged words, or their wording once in. */
+  function remark(editor: Editor, nextApplied: ReadonlySet<string>) {
+    const highlights = sentBackHighlights(sentBack, editor.getJSON() as RichTextDoc, nextApplied)
+    editor.view.dispatch(editor.state.tr.setMeta(flagHighlightsKey, { highlights }))
+    setReviewHighlights(highlights)
+  }
+
+  /** "Use this wording": puts a flag's suggested wording into the copy. */
+  function applyWording(flag: FlagView) {
+    const editor = editorRef.current
+    const fix = flag.suggestedFix
+    if (!editor || !fix || locked) return
+    if (flag.quote) {
+      const at =
+        flagHighlightsKey.getState(editor.state)?.highlights.find((h) => h.id === flag.id) ??
+        findWords(editor.getJSON() as RichTextDoc, flag)
+      if (!at) {
+        toast.error("Those words aren’t in your copy anymore, so change it yourself.")
+        return
+      }
+      editor.chain().focus().insertContentAt({ from: at.from, to: at.to }, { type: "text", text: fix }).run()
+    } else {
+      editor
+        .chain()
+        .focus()
+        .insertContentAt(editor.state.doc.content.size, { type: "paragraph", content: [{ type: "text", text: fix }] })
+        .run()
+    }
+    const nextApplied = new Set(applied).add(flag.id)
+    setApplied(nextApplied)
+    if (panel === "review" && sentBack?.flags.some((f) => f.id === flag.id)) {
+      // The mark moves to the wording that's now there.
+      remark(editor, nextApplied)
+    } else {
+      // Its words are fixed, so its mark goes.
+      const left = flagHighlightsKey.getState(editor.state)?.highlights.filter((h) => h.id !== flag.id) ?? []
+      editor.view.dispatch(editor.state.tr.setMeta(flagHighlightsKey, { highlights: left }))
+    }
+  }
+
+  /** "Put back the original": swaps the suggested wording for the words the reviewer flagged. */
+  function restoreOriginal(flag: FlagView) {
+    const editor = editorRef.current
+    if (!editor || !flag.quote || !flag.suggestedFix || locked) return
+    const at =
+      flagHighlightsKey.getState(editor.state)?.highlights.find((h) => h.id === flag.id) ??
+      findWords(editor.getJSON() as RichTextDoc, { ...flag, quote: flag.suggestedFix, start: null, end: null })
+    if (!at) {
+      toast.error("That wording isn’t in your copy anymore, so change it yourself.")
+      return
+    }
+    editor.chain().focus().insertContentAt({ from: at.from, to: at.to }, { type: "text", text: flag.quote }).run()
+    const nextApplied = new Set(applied)
+    nextApplied.delete(flag.id)
+    setApplied(nextApplied)
+    remark(editor, nextApplied)
+  }
+
+  const wordingUse: WordingUse | undefined = locked
+    ? undefined
+    : { kind: "apply", onUse: applyWording, onRestore: restoreOriginal, applied }
 
   // Warn before leaving with changes that haven't saved yet.
   useEffect(() => {
@@ -225,69 +311,23 @@ export function DraftEditor({
               editable={!locked}
               status={SAVE_LABEL[saveState]}
               label={`${title} copy`}
-              highlights={check?.highlights}
+              highlights={panel === "review" && sentBack ? reviewHighlights : check?.highlights}
               activeId={selectedId}
               onSelectHighlight={setSelectedId}
+              editorRef={editorRef}
             />
           </div>
         </div>
-        {panel === "review" && sentBack ? (
-          <FlagsPanel
-            title="To fix"
-            flags={sentBack.flags}
-            selectedId={selectedId}
-            onSelect={setSelectedId}
-            onReply={addComment}
-            replyHint="Reply to the reviewer…"
-            status={
-              <span className="flex flex-col gap-1">
-                <span>
-                  {sentBack.by} requested changes on version {sentBack.versionNumber}. Fix these, then send it again.
-                </span>
-                {check ? (
-                  <button type="button" className="self-start underline" onClick={() => setPanel("check")}>
-                    Show your latest check
-                  </button>
-                ) : null}
-              </span>
-            }
-            banner={sentBack.note ? <Banner tone="neutral" title={`Note from ${sentBack.by}`}>{sentBack.note}</Banner> : null}
-            empty={<NoFlags>Nothing left to fix.</NoFlags>}
-          />
-        ) : (
-          <FlagsPanel
-            title="Issues"
-            flags={check?.flags ?? []}
-            selectedId={selectedId}
-            onSelect={setSelectedId}
-            status={
-              <span className="flex flex-col gap-1">
-                <span>
-                  {check
-                    ? `Checked at ${formatTime(check.checkedAt)}. Only you see this; compliance checks again when you send it.`
-                    : null}
-                </span>
-                {check && !check.aiFinished ? (
-                  <span>The AI check didn’t finish, so only the rules ran. Check again to try it.</span>
-                ) : null}
-                {sentBack?.flags.length ? (
-                  <button type="button" className="self-start underline" onClick={() => setPanel("review")}>
-                    Show what the reviewer sent back
-                  </button>
-                ) : null}
-              </span>
-            }
-            empty={
-              check ? (
-                <NoFlags>No issues found by the rules.</NoFlags>
-              ) : (
-                <NotChecked>
-                  Check for issues to see what compliance would flag. Only you see the results.
-                </NotChecked>
-              )
-            }
-          />
-        )}
+        <DraftPanel
+          panel={panel}
+          onPanel={showPanel}
+          sentBack={sentBack}
+          check={check}
+          selectedId={selectedId}
+          onSelect={setSelectedId}
+          wordingUse={wordingUse}
+          prefilled={prefilled.size > 0}
+        />
       </div>
 
       <SendDialog
@@ -311,7 +351,7 @@ export function DraftEditor({
   )
 }
 
-function SendDialog({
+export function SendDialog({
   open,
   onOpenChange,
   onSend,
@@ -381,7 +421,7 @@ function SendDialog({
   )
 }
 
-function DeleteDialog({
+export function DeleteDialog({
   open,
   onOpenChange,
   submissionId,
@@ -421,4 +461,141 @@ function DeleteDialog({
       </DialogContent>
     </Dialog>
   )
+}
+
+export type DraftCheckView = {
+  flags: FlagView[]
+  highlights: Highlight[]
+  checkedAt: string
+  aiFinished: boolean
+}
+
+export type SentBack = {
+  flags: FlagView[]
+  by: string
+  note: string | null
+  versionNumber: number
+  /** The words the reviewer checked (that version's text), where the flags' positions point. */
+  text: string | null
+}
+
+/** Where a flag's words are in the copy now, if they're still there. */
+function findWords(doc: RichTextDoc, flag: FlagView) {
+  const { text, segments } = extractText(doc)
+  const [placed] = placeInText([flag], text)
+  return placed.start !== null && placed.end !== null ? toDocRange(segments, placed.start, placed.end) : null
+}
+
+/**
+ * Marks for the sent-back flags: on their words while those are still in the copy, and on
+ * their suggested wording once that's in instead, so the writer sees what changed.
+ */
+function sentBackHighlights(sentBack: SentBack | null | undefined, doc: RichTextDoc, applied: ReadonlySet<string>) {
+  if (!sentBack) return []
+  const { text, segments } = extractText(doc)
+  const marked = sentBack.flags.map((f) =>
+    applied.has(f.id) && f.suggestedFix ? { ...f, quote: f.suggestedFix, start: null, end: null } : f,
+  )
+  return flagsToHighlights(placeInText(marked, text), segments)
+}
+
+/** Sent-back flags whose suggested wording is already in the copy in place of their words. */
+function wordingAlreadyIn(sentBack: SentBack | null | undefined, doc: RichTextDoc): ReadonlySet<string> {
+  if (!sentBack) return new Set()
+  const { text } = extractText(doc)
+  return new Set(
+    sentBack.flags
+      .filter((f) => {
+        if (!f.suggestedFix || !text.includes(f.suggestedFix)) return false
+        if (!f.quote) return true
+        const [placed] = placeInText([f], text)
+        return placed.start === null
+      })
+      .map((f) => f.id),
+  )
+}
+
+/** The right-hand panel while editing: what the reviewer sent back, or your latest check. */
+export function DraftPanel({
+  panel,
+  onPanel,
+  sentBack,
+  check,
+  selectedId,
+  onSelect,
+  wordingUse,
+  prefilled = false,
+}: {
+  panel: "review" | "check"
+  onPanel: (panel: "review" | "check") => void
+  sentBack?: SentBack | null
+  check: DraftCheckView | null
+  selectedId: string | null
+  onSelect: (id: string | null) => void
+  /** How the writer uses suggested wording: put it in the copy, or copy it. */
+  wordingUse?: WordingUse
+  /** The reviewer's suggested wording was put into the copy when it was sent back. */
+  prefilled?: boolean
+}) {
+  return panel === "review" && sentBack ? (
+      <FlagsPanel
+        title="To fix"
+        flags={sentBack.flags}
+        selectedId={selectedId}
+        onSelect={onSelect}
+        onReply={addComment}
+        replyHint="Reply to the reviewer…"
+        wordingUse={wordingUse}
+        status={
+          <span className="flex flex-col gap-1">
+            <span>
+              {prefilled
+                ? `${sentBack.by} requested changes on version ${sentBack.versionNumber}. Their suggested wording is already in your copy and marked. Check it reads well, then send it again.`
+                : `${sentBack.by} requested changes on version ${sentBack.versionNumber}. The flagged words are marked. Fix these, then send it again.`}
+            </span>
+            {check ? (
+              <button type="button" className="self-start underline" onClick={() => onPanel("check")}>
+                Show your latest check
+              </button>
+            ) : null}
+          </span>
+        }
+        banner={sentBack.note ? <Banner tone="neutral" title={`Note from ${sentBack.by}`}>{sentBack.note}</Banner> : null}
+        empty={<NoFlags>Nothing left to fix.</NoFlags>}
+      />
+    ) : (
+      <FlagsPanel
+        title="Issues"
+        flags={check?.flags ?? []}
+        selectedId={selectedId}
+        onSelect={onSelect}
+        wordingUse={wordingUse}
+        status={
+          <span className="flex flex-col gap-1">
+            <span>
+              {check
+                ? `Checked at ${formatTime(check.checkedAt)}. Only you see this; compliance checks again when you send it.`
+                : null}
+            </span>
+            {check && !check.aiFinished ? (
+              <span>The AI check didn’t finish, so only the rules ran. Check again to try it.</span>
+            ) : null}
+            {sentBack?.flags.length ? (
+              <button type="button" className="self-start underline" onClick={() => onPanel("review")}>
+                Show what the reviewer sent back
+              </button>
+            ) : null}
+          </span>
+        }
+        empty={
+          check ? (
+            <NoFlags>No issues found by the rules.</NoFlags>
+          ) : (
+            <NotChecked>
+              Check for issues to see what compliance would flag. Only you see the results.
+            </NotChecked>
+          )
+        }
+      />
+    )
 }
