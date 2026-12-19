@@ -43,7 +43,7 @@ Every flag points at a rule: `rules ──< flags`. `product_terms` holds one ro
 | `product` | `personal_loan`, `credit_card`, `mortgage_prequal` |
 | `channel` | `web`, `social`, `email`, `sms`, `display_ad`, `search_ad`, `video`, `print`, `other` |
 | `submission_status` | `draft`, `in_review`, `changes_requested`, `approved`, `rejected`, `withdrawn` |
-| `rule_kind` | `banned_phrase`, `required_phrase`, `trigger_companion`, `product_terms`, `ai` |
+| `rule_kind` | `banned_phrase`, `required_phrase`, `trigger_companion`, `product_terms`, `ai`, `manual` |
 | `rule_severity` | `high`, `medium`, `low` |
 | `check_scope` | `draft`, `version` |
 | `check_status` | `running`, `done`, `failed` |
@@ -256,6 +256,7 @@ The rule catalog. Compliance managers add and edit rules in the app; the rule en
 - `trigger_companion`: when a trigger appears, a companion must appear within N words (e.g. a rate or payment needs "APR" nearby).
 - `product_terms`: numbers in the ad must fall within `product_terms` (e.g. no rate below the lowest APR offered).
 - `ai`: never matched by code; a category the AI reports under, so AI flags point at a real rule.
+- `manual`: never matched by code or AI; reviewers pick it when adding a flag. The starter rule `REVIEWER_OTHER` ("Something else") is `manual`, and a flag under it needs the reviewer's explanation. Repeated "Something else" flags are where new rules come from (step 6).
 
 Rules are never deleted, only switched off, so old flags keep their rule. A rule's `id` and `kind` never change. Everyone signed in can read rules; only compliance managers can add or edit them.
 
@@ -314,6 +315,7 @@ One issue and its discussion thread. A flag persists across versions.
 
 **Status rules**
 - Only compliance reviewers and managers set `confirmed`, `dismissed`, or `resolved`.
+- A reviewer can set a `confirmed` or `dismissed` flag back to `open` (reopen). A manual flag must use an active rule.
 - The system sets `outdated` when a flag has no occurrence in the latest version.
 - A submission cannot be approved while any of its flags is `open` or `confirmed`.
 
@@ -414,7 +416,7 @@ In-app only.
 |---|---|
 | Submissions | `submission.created`, `submission.submitted`, `submission.version_created`, `submission.withdrawn`, `submission.deleted_draft`, `submission.moved` |
 | Checks | `check.started`, `check.completed`, `check.failed`, `check.retried` |
-| Flags | `flag.created`, `flag.confirmed`, `flag.dismissed`, `flag.resolved`, `flag.outdated`, `flag.comment_added` |
+| Flags | `flag.created`, `flag.confirmed`, `flag.dismissed`, `flag.reopened`, `flag.resolved`, `flag.outdated`, `flag.comment_added` |
 | Review | `submission.claimed`, `submission.assigned`, `review.changes_requested`, `review.approved`, `review.rejected` |
 | Access | `user.invited`, `invitation.revoked`, `user.joined`, `user.role_changed`, `user.removed`, `workspace.created`, `workspace.member_added`, `workspace.member_removed` |
 | Organization | `folder.created`, `folder.renamed`, `folder.moved`, `folder.deleted` |

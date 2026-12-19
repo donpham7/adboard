@@ -128,6 +128,7 @@ Submission content
   - **Trigger + companion within N words** — e.g. a payment amount requires "APR" nearby
   - **Product terms** — numbers in the ad must fall within ClearPath's actual terms
   - **AI** — used only by the Claude step; gives Claude's findings a rule with a title, regulation and severity
+  - **Manual** — used only when a reviewer adds a flag; "Something else" covers problems no rule describes yet
 - **Scoping:** each rule applies only to matching **product**, **channel**, **content type**, and **workspace kind** (affiliate vs. internal).
 - **Text normalization** before matching: case, whitespace, punctuation, and common variants (e.g. "$199/mo" ≈ "$199 per month").
 - **Product terms:** ClearPath's actual product terms (APR ranges, amounts, repayment terms, fees, card intro/ongoing APRs, annual fee) live in `product_terms`, one row per product. Rules and AI use them to catch ads stating terms ClearPath doesn't actually offer (Reg Z).
@@ -151,7 +152,7 @@ Submission content
 ## 5. Flags
 
 - A flag records the **rule** it breaks (from the `rules` table, which supplies the title, regulation, citation, and severity), an **explanation** specific to this content, a **suggested fix**, and its **source** (rule / AI / reviewer). Where it appears in each version (quoted text + position) is stored per version. Full schema: [DATA_MODEL.md](DATA_MODEL.md).
-- **Lifecycle:** `open → confirmed → resolved`, or `open → dismissed` (reason required), or `outdated` (issue gone in a newer version).
+- **Lifecycle:** `open → confirmed → resolved`, or `open → dismissed` (reason required), or `outdated` (issue gone in a newer version). A reviewer can **reopen** a confirmed or dismissed flag.
 - **Only reviewers** confirm, resolve, or dismiss. The system sets `outdated`.
 - Every flag has a **comment thread** between reviewer and submitter.
 - **Approval is blocked until every flag is closed** (resolved, dismissed, or outdated).
@@ -250,7 +251,7 @@ Affiliates are full users of the product, not an afterthought: transparency mean
 |---|---|
 | Submissions | created, submitted, version created, withdrawn, draft deleted, moved |
 | Checks | check run (with **model and prompt version**), AI not finished, retried |
-| Flags | created (rule / AI / reviewer), confirmed, **dismissed with reason**, resolved, outdated, comment added |
+| Flags | created (rule / AI / reviewer), confirmed, **dismissed with reason**, reopened, resolved, outdated, comment added |
 | Review | claimed / assigned, changes requested, **approved (which version)**, rejected |
 | Access | user invited, invitation revoked, user joined, role changed, user removed, workspace created, member added / removed |
 | Organization | folder created, renamed, moved, deleted |

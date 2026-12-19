@@ -38,8 +38,8 @@ Settings stays deliberately minimal; it isn't the focus.
 | 2 | **Auth + app shell** | Sign in, accept invite, sidebar, home by role, light `/settings` (invite by copyable link, add existing users to a workspace, members), typed Supabase clients. **First deploy to Vercel** with the cloud database migrated and evaluator logins created. | ✅ Done — live at https://adboard-self.vercel.app |
 | 3 | **Submit (rich text only)** | New-submission modal, Tiptap draft editor with autosave, Submit → v1 → In Review | ✅ Done |
 | 4 | **Rule engine + check pipeline** | `rules` + `product_terms` tables with a starter set (migration), rule engine, rules snapshot on each check, flags panel with highlights, risk score refreshed | ✅ Done |
-| 5 | **Review** | Queue views, claim / assign, confirm / dismiss / add flag, comment threads, request changes / approve / reject, activity history | |
-| 6 | **Rules tab** | Compliance managers add, edit, and switch off rules and edit product terms in `/settings`; changes audited | |
+| 5 | **Review** | Queue views, claim / assign, confirm / dismiss / add flag, comment threads, request changes / approve / reject, activity history | ✅ Done |
+| 6 | **Rules tab** | Compliance managers add, edit, and switch off rules and edit product terms in `/settings`; changes audited. **Suggested rules:** the Rules tab lists repeated "Something else" flags so a manager can turn one into a rule. | |
 | 7 | **Claude in the pipeline** | Claude step between rules and save: a specific fix for each rule finding, plus findings for the AI rules; retries, "AI check didn't finish" with Try again; `check_runs` loses `stage` and gains `ai_status` (migration) | |
 | 8 | **Revise** | Version dropdown, Compare diff, carry-forward, outdated flags, back to the same reviewer | |
 | 9 | **Other content types** | URL (page fetcher), email (HTML / `.eml`), PDF, image | |
@@ -65,7 +65,7 @@ Rich text goes first so the full review loop works early on the simplest input; 
 
 `design/` is the final design: `DESIGN.md` (with a "Build review changes" section that wins over the mockups), `tokens.css`, and mockups in `design/screens/`. Step 2 starts by replacing the theme in `app/globals.css` with `tokens.css` and switching the font to Geist.
 
-Review loop (from the design, supported by the database): **Start next review** calls `start_next_review()` (your assigned work first, then the next unassigned item; overdue over 2 days, then risk, then age); confirm or dismiss moves to the next flag; decisions open the next item; **Undo holds an action for 6 seconds before saving it**. Reviewers can reopen dismissed or confirmed flags; a rejection needs a reason.
+Review loop (from the design, supported by the database): **Start next review** calls `start_next_review()` (your assigned work first, then the next unassigned item; overdue over 2 days, then risk, then age); confirm or dismiss moves to the next flag; decisions open the next item; `start_next_review(p_skip)` leaves out submissions whose decision is still waiting on Undo; **Undo holds an action for 6 seconds before saving it**. Reviewers can reopen dismissed or confirmed flags; a rejection needs a reason.
 
 ## Notes for later steps
 

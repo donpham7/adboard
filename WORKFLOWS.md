@@ -59,6 +59,7 @@ open ──▶ confirmed ──▶ resolved
 
 - Only **compliance reviewers and managers** can confirm, resolve, or dismiss a flag.
 - **outdated** is set by the system when a re-check shows the flagged issue is gone.
+- A reviewer can **reopen** a confirmed or dismissed flag if they change their mind.
 - Every flag has a **comment thread** (reviewer ↔ submitter).
 
 ---
@@ -121,11 +122,12 @@ open ──▶ confirmed ──▶ resolved
 
 1. Content on the left, flags on the right; clicking a flag selects its highlight or box, and clicking a highlight or box selects its flag.
 2. For each flag: **confirm**, **dismiss** (reason required), or **comment** in its thread.
-3. **Add a flag manually** by selecting text, for anything the checks missed.
+3. **Add a flag manually** by selecting text, for anything the checks missed. Pick the rule it breaks, or **Something else** with an explanation.
 4. Decide:
-   - **Request changes** — requires at least one confirmed flag; the submitter is notified.
-   - **Approve** — **blocked until every flag is closed** (resolved, dismissed, or outdated).
-   - **Reject** — a hard no (e.g. the affiliate may not promote this product).
+   - **Request changes**: needs at least one confirmed flag, and every flag reviewed. The submitter gets the confirmed flags and an optional note.
+   - **Approve**: **blocked until every flag is closed** (resolved, dismissed, or outdated).
+   - **Reject**: a hard no (e.g. the affiliate may not promote this product). Needs a reason.
+5. Each decision waits **6 seconds with Undo** while the next review opens.
 
 ### W7. Revise and resubmit
 **Who:** Marketer, affiliate user
