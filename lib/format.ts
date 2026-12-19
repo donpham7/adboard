@@ -58,3 +58,10 @@ export function formatAge(value: string | Date, now: Date = new Date()): string 
   const days = Math.floor(diff / DAY)
   return `${days} ${days === 1 ? "day" : "days"}`
 }
+
+const clock = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit" })
+
+/** The time of day: "3:04 PM". */
+export function formatTime(value: string | Date): string {
+  return clock.format(typeof value === "string" ? new Date(value) : value)
+}

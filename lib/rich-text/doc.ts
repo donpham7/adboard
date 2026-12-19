@@ -31,38 +31,81 @@ export function isRichTextDoc(value: unknown): value is RichTextDoc {
   return JSON.stringify(value).length <= MAX_DOC_BYTES
 }
 
-/** The document's words, one line per paragraph, heading or list item. */
-export function plainText(doc: RichTextNode): string {
-  const lines: string[] = []
-  let line = ""
+/**
+ * Where a run of the plain text sits in the editor document: plain-text offset `t`,
+ * editor position `p`, length `n`. Lets a flag found in the text be highlighted in the editor.
+ */
+export type TextSegment = { t: number; p: number; n: number }
 
-  function walk(node: RichTextNode) {
-    if (node.type === "text") {
-      line += node.text ?? ""
-      return
+/** Inline nodes that take one editor position and have no content. */
+const INLINE_LEAVES = new Set(["hardBreak", "image"])
+
+/**
+ * The document's words, one line per paragraph, heading or list item, plus where each
+ * run of text sits in the editor (ProseMirror positions: every non-text node takes one
+ * position to open and one to close; the document itself takes none).
+ */
+export function extractText(doc: RichTextNode): { text: string; segments: TextSegment[] } {
+  let text = ""
+  let pendingBreak = false
+  const segments: TextSegment[] = []
+
+  function emit(value: string, pos: number | null) {
+    if (pendingBreak) {
+      text += "\n"
+      pendingBreak = false
     }
-    if (node.type === "hardBreak") {
-      line += "\n"
-      return
-    }
-    const isBlock = BLOCKS.has(node.type)
-    if (isBlock && line) {
-      lines.push(line)
-      line = ""
-    }
-    node.content?.forEach(walk)
-    if (isBlock && line) {
-      lines.push(line)
-      line = ""
-    }
+    if (pos !== null) segments.push({ t: text.length, p: pos, n: value.length })
+    text += value
   }
 
-  walk(doc)
-  if (line) lines.push(line)
-  return lines.join("\n")
+  // Returns the node's size in editor positions.
+  function walk(node: RichTextNode, pos: number): number {
+    if (node.type === "text") {
+      const value = node.text ?? ""
+      if (value) emit(value, pos)
+      return value.length
+    }
+    if (INLINE_LEAVES.has(node.type)) {
+      if (node.type === "hardBreak") emit("\n", null)
+      return 1
+    }
+    const isDoc = node.type === "doc"
+    const isBlock = BLOCKS.has(node.type)
+    if (isBlock && text) pendingBreak = true
+    let inner = isDoc ? pos : pos + 1
+    for (const child of node.content ?? []) inner += walk(child, inner)
+    if (isBlock && text) pendingBreak = true
+    return isDoc ? inner - pos : inner - pos + 1
+  }
+
+  walk(doc, 0)
+  return { text, segments }
+}
+
+/** The document's words, one line per paragraph, heading or list item. */
+export function plainText(doc: RichTextNode): string {
+  return extractText(doc).text
 }
 
 /** True when there are no words in it (only empty paragraphs or spaces). */
 export function isEmptyDoc(doc: RichTextNode): boolean {
   return plainText(doc).trim() === ""
+}
+
+/**
+ * Editor positions for plain-text offsets [start, end), using the segments from
+ * `extractText`. Null when the offsets fall outside the text.
+ */
+export function toDocRange(
+  segments: TextSegment[],
+  start: number,
+  end: number,
+): { from: number; to: number } | null {
+  if (end <= start) return null
+  const at = (offset: number) => segments.find((s) => offset >= s.t && offset < s.t + s.n)
+  const first = at(start)
+  const last = at(end - 1)
+  if (!first || !last) return null
+  return { from: first.p + (start - first.t), to: last.p + (end - 1 - last.t) + 1 }
 }

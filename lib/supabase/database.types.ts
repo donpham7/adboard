@@ -45,14 +45,14 @@ isOneToOne: false
                   ]
                 },"check_runs": {
                   Row: {
-                    "attempt": number,"created_at": string,"draft_result": Json | null,"error": string | null,"finished_at": string | null,"id": string,"model": string | null,"prompt_version": string | null,"scope": Database["public"]['Enums']["check_scope"],"stage": Database["public"]['Enums']["check_stage"],"started_at": string | null,"status": Database["public"]['Enums']["check_status"],"submission_id": string,"version_id": string | null
+                    "attempt": number,"created_at": string,"draft_result": Json | null,"error": string | null,"finished_at": string | null,"id": string,"model": string | null,"prompt_version": string | null,"rules_snapshot": Json | null,"scope": Database["public"]['Enums']["check_scope"],"stage": Database["public"]['Enums']["check_stage"],"started_at": string | null,"status": Database["public"]['Enums']["check_status"],"submission_id": string,"version_id": string | null
                   }
                   ComputedFields: never
                   Insert: {
-                    "attempt"?: number,"created_at"?: string,"draft_result"?: Json | null,"error"?: string | null,"finished_at"?: string | null,"id"?: string,"model"?: string | null,"prompt_version"?: string | null,"scope": Database["public"]['Enums']["check_scope"],"stage": Database["public"]['Enums']["check_stage"],"started_at"?: string | null,"status"?: Database["public"]['Enums']["check_status"],"submission_id": string,"version_id"?: string | null
+                    "attempt"?: number,"created_at"?: string,"draft_result"?: Json | null,"error"?: string | null,"finished_at"?: string | null,"id"?: string,"model"?: string | null,"prompt_version"?: string | null,"rules_snapshot"?: Json | null,"scope": Database["public"]['Enums']["check_scope"],"stage": Database["public"]['Enums']["check_stage"],"started_at"?: string | null,"status"?: Database["public"]['Enums']["check_status"],"submission_id": string,"version_id"?: string | null
                   }
                   Update: {
-                    "attempt"?: number,"created_at"?: string,"draft_result"?: Json | null,"error"?: string | null,"finished_at"?: string | null,"id"?: string,"model"?: string | null,"prompt_version"?: string | null,"scope"?: Database["public"]['Enums']["check_scope"],"stage"?: Database["public"]['Enums']["check_stage"],"started_at"?: string | null,"status"?: Database["public"]['Enums']["check_status"],"submission_id"?: string,"version_id"?: string | null
+                    "attempt"?: number,"created_at"?: string,"draft_result"?: Json | null,"error"?: string | null,"finished_at"?: string | null,"id"?: string,"model"?: string | null,"prompt_version"?: string | null,"rules_snapshot"?: Json | null,"scope"?: Database["public"]['Enums']["check_scope"],"stage"?: Database["public"]['Enums']["check_stage"],"started_at"?: string | null,"status"?: Database["public"]['Enums']["check_status"],"submission_id"?: string,"version_id"?: string | null
                   }
                   Relationships: [
                     {
@@ -144,6 +144,12 @@ isOneToOne: false
       columns: ["reviewed_by"]
 isOneToOne: false
       referencedRelation: "profiles"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "flags_rule_fk"
+      columns: ["rule_id"]
+isOneToOne: false
+      referencedRelation: "rules"
       referencedColumns: ["id"]
     },{
       foreignKeyName: "flags_submission_id_fkey"
@@ -249,6 +255,26 @@ isOneToOne: false
       referencedColumns: ["id"]
     }
                   ]
+                },"product_terms": {
+                  Row: {
+                    "product": Database["public"]['Enums']["product"],"terms": NonNullable<Json>,"updated_at": string,"updated_by": string | null
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "product": Database["public"]['Enums']["product"],"terms": NonNullable<Json>,"updated_at"?: string,"updated_by"?: string | null
+                  }
+                  Update: {
+                    "product"?: Database["public"]['Enums']["product"],"terms"?: NonNullable<Json>,"updated_at"?: string,"updated_by"?: string | null
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "product_terms_updated_by_fkey"
+      columns: ["updated_by"]
+isOneToOne: false
+      referencedRelation: "profiles"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"profiles": {
                   Row: {
                     "created_at": string,"email": string,"full_name": string | null,"id": string,"role": Database["public"]['Enums']["user_role"]
@@ -293,6 +319,26 @@ isOneToOne: false
 isOneToOne: false
       referencedRelation: "submission_versions"
       referencedColumns: ["id","submission_id"]
+    }
+                  ]
+                },"rules": {
+                  Row: {
+                    "active": boolean,"channels": (Database["public"]['Enums']["channel"])[],"citation": string | null,"content_types": (Database["public"]['Enums']["content_type"])[],"created_at": string,"description": string,"id": string,"kind": Database["public"]['Enums']["rule_kind"],"params": NonNullable<Json>,"products": (Database["public"]['Enums']["product"])[],"regulation": string,"severity": Database["public"]['Enums']["rule_severity"],"suggested_fix": string | null,"title": string,"updated_at": string,"updated_by": string | null,"workspace_kinds": (Database["public"]['Enums']["workspace_kind"])[]
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "active"?: boolean,"channels"?: (Database["public"]['Enums']["channel"])[],"citation"?: string | null,"content_types"?: (Database["public"]['Enums']["content_type"])[],"created_at"?: string,"description": string,"id": string,"kind": Database["public"]['Enums']["rule_kind"],"params"?: NonNullable<Json>,"products"?: (Database["public"]['Enums']["product"])[],"regulation": string,"severity": Database["public"]['Enums']["rule_severity"],"suggested_fix"?: string | null,"title": string,"updated_at"?: string,"updated_by"?: string | null,"workspace_kinds"?: (Database["public"]['Enums']["workspace_kind"])[]
+                  }
+                  Update: {
+                    "active"?: boolean,"channels"?: (Database["public"]['Enums']["channel"])[],"citation"?: string | null,"content_types"?: (Database["public"]['Enums']["content_type"])[],"created_at"?: string,"description"?: string,"id"?: string,"kind"?: Database["public"]['Enums']["rule_kind"],"params"?: NonNullable<Json>,"products"?: (Database["public"]['Enums']["product"])[],"regulation"?: string,"severity"?: Database["public"]['Enums']["rule_severity"],"suggested_fix"?: string | null,"title"?: string,"updated_at"?: string,"updated_by"?: string | null,"workspace_kinds"?: (Database["public"]['Enums']["workspace_kind"])[]
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "rules_updated_by_fkey"
+      columns: ["updated_by"]
+isOneToOne: false
+      referencedRelation: "profiles"
+      referencedColumns: ["id"]
     }
                   ]
                 },"submission_drafts": {
@@ -453,7 +499,7 @@ isOneToOne: false
 { Args: { "p_high": number,"p_is_affiliate": boolean,"p_low": number,"p_medium": number }; Returns: number
                            },
 "refresh_risk_score":
-{ Args: { "p_rule_severities": Json,"p_submission_id": string }; Returns: number
+{ Args: { "p_submission_id": string }; Returns: number
                            },
 "start_next_review":
 { Args: Record<PropertyKey, never>; Returns: string
@@ -463,7 +509,7 @@ isOneToOne: false
                            }
           }
           Enums: {
-            "actor_kind": "user"|"system","channel": "web"|"social"|"email"|"sms"|"display_ad"|"search_ad"|"video"|"print"|"other","check_scope": "draft"|"version","check_stage": "rules"|"ai","check_status": "pending"|"running"|"done"|"failed","content_type": "url"|"rich_text"|"email"|"pdf"|"image","flag_source": "rule"|"ai"|"manual","flag_status": "open"|"confirmed"|"dismissed"|"resolved"|"outdated","invitation_status": "pending"|"accepted"|"revoked"|"expired","match_kind": "new"|"carried","notification_type": "assigned"|"changes_requested"|"approved"|"rejected"|"comment"|"invited","product": "personal_loan"|"credit_card"|"mortgage_prequal","review_decision": "approved"|"changes_requested"|"rejected","submission_status": "draft"|"in_review"|"changes_requested"|"approved"|"rejected"|"withdrawn","user_role": "compliance_reviewer"|"compliance_manager"|"marketer"|"affiliate_manager"|"affiliate_user","workspace_kind": "internal"|"affiliate"
+            "actor_kind": "user"|"system","channel": "web"|"social"|"email"|"sms"|"display_ad"|"search_ad"|"video"|"print"|"other","check_scope": "draft"|"version","check_stage": "rules"|"ai","check_status": "pending"|"running"|"done"|"failed","content_type": "url"|"rich_text"|"email"|"pdf"|"image","flag_source": "rule"|"ai"|"manual","flag_status": "open"|"confirmed"|"dismissed"|"resolved"|"outdated","invitation_status": "pending"|"accepted"|"revoked"|"expired","match_kind": "new"|"carried","notification_type": "assigned"|"changes_requested"|"approved"|"rejected"|"comment"|"invited","product": "personal_loan"|"credit_card"|"mortgage_prequal","review_decision": "approved"|"changes_requested"|"rejected","rule_kind": "banned_phrase"|"required_phrase"|"trigger_companion"|"product_terms"|"ai","rule_severity": "high"|"medium"|"low","submission_status": "draft"|"in_review"|"changes_requested"|"approved"|"rejected"|"withdrawn","user_role": "compliance_reviewer"|"compliance_manager"|"marketer"|"affiliate_manager"|"affiliate_user","workspace_kind": "internal"|"affiliate"
           }
           CompositeTypes: {
             [_ in never]: never
@@ -583,7 +629,7 @@ export const Constants = {
           }
         },"public": {
           Enums: {
-            "actor_kind": ["user", "system"],"channel": ["web", "social", "email", "sms", "display_ad", "search_ad", "video", "print", "other"],"check_scope": ["draft", "version"],"check_stage": ["rules", "ai"],"check_status": ["pending", "running", "done", "failed"],"content_type": ["url", "rich_text", "email", "pdf", "image"],"flag_source": ["rule", "ai", "manual"],"flag_status": ["open", "confirmed", "dismissed", "resolved", "outdated"],"invitation_status": ["pending", "accepted", "revoked", "expired"],"match_kind": ["new", "carried"],"notification_type": ["assigned", "changes_requested", "approved", "rejected", "comment", "invited"],"product": ["personal_loan", "credit_card", "mortgage_prequal"],"review_decision": ["approved", "changes_requested", "rejected"],"submission_status": ["draft", "in_review", "changes_requested", "approved", "rejected", "withdrawn"],"user_role": ["compliance_reviewer", "compliance_manager", "marketer", "affiliate_manager", "affiliate_user"],"workspace_kind": ["internal", "affiliate"]
+            "actor_kind": ["user", "system"],"channel": ["web", "social", "email", "sms", "display_ad", "search_ad", "video", "print", "other"],"check_scope": ["draft", "version"],"check_stage": ["rules", "ai"],"check_status": ["pending", "running", "done", "failed"],"content_type": ["url", "rich_text", "email", "pdf", "image"],"flag_source": ["rule", "ai", "manual"],"flag_status": ["open", "confirmed", "dismissed", "resolved", "outdated"],"invitation_status": ["pending", "accepted", "revoked", "expired"],"match_kind": ["new", "carried"],"notification_type": ["assigned", "changes_requested", "approved", "rejected", "comment", "invited"],"product": ["personal_loan", "credit_card", "mortgage_prequal"],"review_decision": ["approved", "changes_requested", "rejected"],"rule_kind": ["banned_phrase", "required_phrase", "trigger_companion", "product_terms", "ai"],"rule_severity": ["high", "medium", "low"],"submission_status": ["draft", "in_review", "changes_requested", "approved", "rejected", "withdrawn"],"user_role": ["compliance_reviewer", "compliance_manager", "marketer", "affiliate_manager", "affiliate_user"],"workspace_kind": ["internal", "affiliate"]
           }
         }
 } as const

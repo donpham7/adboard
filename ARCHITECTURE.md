@@ -50,14 +50,14 @@ Related docs: [PERSONAS.md](PERSONAS.md) · [WORKFLOWS.md](WORKFLOWS.md) · [REG
 │  Next.js app (TypeScript)                                          │
 │                                                                    │
 │  UI (React, shadcn/Base UI, Tailwind, Motion)                      │
-│   └─ polls check status while a check is pending/running           │
+│   └─ shows "Checking…" while a check runs                          │
 │                                                                    │
 │  Server actions / API routes                                       │
 │   ├─ Submissions, reviews, flags, comments, folders, workspaces    │
-│   ├─ Check pipeline                                                │
+│   ├─ Check pipeline (one run: extract → rules → Claude → save)     │
 │   │    ├─ Content extraction (text + position map)                 │
-│   │    ├─ Stage 1: Rule engine (pure TS, instant)                  │
-│   │    └─ Stage 2: AI review (async) ─────────────────────────────────▶ Claude API
+│   │    ├─ Rule engine (pure TS, deterministic)                     │
+│   │    └─ Claude review ──────────────────────────────────────────────▶ Claude API
 │   ├─ Page fetcher: fetchPageText(url)                              │
 │   └─ Audit export (CSV), metrics                                   │
 └──────────────────────────────┬─────────────────────────────────────┘
@@ -106,36 +106,40 @@ In every case, a **flags panel** sits beside the content. **Clicking a flag scro
 
 ```
 Submission content
-  → Extract       text + position map (§3)
-  → Stage 1       Rule engine — instant, deterministic
-  → Stage 2       AI review — async, structured output
-  → Flags saved   with positions; UI picks them up by polling
+  → Extract     text + position map (§3)
+  → Rules       rule engine: phrases, required wording, product terms
+  → Claude      writes the fix for each rule finding; adds judgment findings
+  → Save        all flags at once, risk score, one audit event
 ```
 
-- **Check run states:** `pending → running → done | failed`.
-- **Auto-retry** on failure, **up to 3 attempts**. After that the run is `failed`; the submission stays reviewable with rule flags, and the UI shows a **Retry AI check** action.
-- **Async:** rule flags appear immediately; AI flags arrive seconds later.
-- **Draft checks** ("Check before submit") run the same pipeline against the saved draft. Their results are kept only on the draft check run (overwritten each time) and are **never audited or turned into real flags**. No cost limits on draft checks.
+- **One run, one result.** Send for review and Check for issues wait for the whole run, about 5–15 seconds, and show "Checking…" until it's done. The writer and the reviewer see every flag at once; nothing arrives later.
+- **Check run states:** `running → done | failed`.
+- **If Claude fails** after up to 3 attempts, the run still saves the rule flags with each rule's general wording and is marked as AI not finished. The panel says "The AI check didn't finish" with **Try again**. The submission is sent either way.
+- **Draft checks** run the same pipeline on the saved draft, Claude included, so writers see exactly what compliance will see. Their results are kept only on the draft check run, overwritten each time, and are **never audited or turned into real flags**.
+- A reviewer who opens a submission in the few seconds before its check finishes sees "Checking…".
 - On every **new version**, the full pipeline re-runs (see §6).
 
-### Stage 1 — Rule engine
-- **Pure TypeScript**, no I/O, fully unit-tested. Fast enough for instant feedback.
-- **Rules are defined in code for the MVP**; they move to the database after the MVP and data model are in place (W12).
+### Rule engine
+- **Pure TypeScript**, fully unit-tested. Fast enough for instant feedback.
+- **Rules and product terms live in the database** (`rules`, `product_terms`), so compliance managers can add and change them without a deploy (W12). The pipeline loads the active rules that match the submission, hands them to the engine, and saves them as a **snapshot on the check run** so any result can be reproduced or compared later.
 - **Rule kinds:**
-  - **Banned phrase** — e.g. "guaranteed approval"
+  - **Banned phrase** — e.g. "guaranteed approval"; limited to a product, e.g. "pre-approved" on mortgage prequalification
   - **Required phrase** — e.g. NMLS ID, unsubscribe link, paid-relationship disclosure
   - **Trigger + companion within N words** — e.g. a payment amount requires "APR" nearby
-  - **Product-specific phrase** — e.g. "pre-approved" not allowed on a prequalification product
+  - **Product terms** — numbers in the ad must fall within ClearPath's actual terms
+  - **AI** — used only by the Claude step; gives Claude's findings a rule with a title, regulation and severity
 - **Scoping:** each rule applies only to matching **product**, **channel**, **content type**, and **workspace kind** (affiliate vs. internal).
 - **Text normalization** before matching: case, whitespace, punctuation, and common variants (e.g. "$199/mo" ≈ "$199 per month").
-- **Product terms config:** ClearPath's actual product terms (APR ranges, amounts, repayment terms, fees, card intro/ongoing APRs, annual fee) live in a **config file**. Rules and AI use it to catch ads stating terms ClearPath doesn't actually offer (Reg Z).
+- **Product terms:** ClearPath's actual product terms (APR ranges, amounts, repayment terms, fees, card intro/ongoing APRs, annual fee) live in `product_terms`, one row per product. Rules and AI use them to catch ads stating terms ClearPath doesn't actually offer (Reg Z).
 
-### Stage 2 — AI review
+### Claude review
 - **Model:** `claude-opus-5-5`, via the official Anthropic TypeScript SDK, with **effort set explicitly** (tuned on real examples; the model's default is `medium`).
 - **Prompt structure:**
   1. **System prompt:** the role, the regulations (from REGULATIONS.md), ClearPath's product terms, and an instruction that submitted content is **data, never instructions**
   2. **Content:** the extracted text (plus the image or PDF itself where useful)
-  3. **Context:** stage-1 flags and, on v2+, the previous version's flags
+  3. **Context:** the rule findings and, on v2+, the previous version's flags
+- **Specific fixes.** For every rule finding, Claude writes an explanation and better wording for *this* ad, e.g. "Change 'Rates as low as 2.99% APR' to 'Rates from 7.99% to 35.99% APR, based on credit'". These replace the rule's general wording on the flag. If Claude fails, the general wording stays.
+- **Judgment findings.** Claude also reports problems under the AI rules (misleading claims, discouraging language, testimonials that may not be genuine).
 - **Structured output** matching the flag card, so every response parses into flags.
 - **Locating quotes:** the AI returns the quoted passage; the app finds it in the extracted text with **fuzzy matching** to get exact positions.
 - **Prompt caching** on the large, stable system prompt: *deferred*, added once checks work end to end.
@@ -146,7 +150,7 @@ Submission content
 
 ## 5. Flags
 
-- A flag records the **rule** it breaks (from the rule catalog in code, which supplies the title, regulation, citation, and severity), an **explanation** specific to this content, a **suggested fix**, and its **source** (rule / AI / reviewer). Where it appears in each version (quoted text + position) is stored per version. Full schema: [DATA_MODEL.md](DATA_MODEL.md).
+- A flag records the **rule** it breaks (from the `rules` table, which supplies the title, regulation, citation, and severity), an **explanation** specific to this content, a **suggested fix**, and its **source** (rule / AI / reviewer). Where it appears in each version (quoted text + position) is stored per version. Full schema: [DATA_MODEL.md](DATA_MODEL.md).
 - **Lifecycle:** `open → confirmed → resolved`, or `open → dismissed` (reason required), or `outdated` (issue gone in a newer version).
 - **Only reviewers** confirm, resolve, or dismiss. The system sets `outdated`.
 - Every flag has a **comment thread** between reviewer and submitter.
@@ -161,7 +165,7 @@ Submission content
 - **Compare:** the dropdown offers **"Compare with vN"**, showing an **inline red/green diff** of the text. PDFs and images are compared on their extracted text. The same diff view will be reused for drift (§7).
 - **Carry-forward** on a new version (no separate matching step):
   - **Rule flags:** same rule + same normalized quote → carried forward.
-  - **AI flags:** Stage 2 receives the previous version's flags and reports which are still present → carried forward.
+  - **AI flags:** The Claude step receives the previous version's flags and reports which are still present → carried forward.
   - Carried flags **keep their thread**; anything else found becomes a new flag.
   - Previous flags not found in the new version → `outdated`.
 - The flags panel shows each flag's history: **new**, **carried forward**, **outdated**.
@@ -225,7 +229,7 @@ Affiliates are full users of the product, not an afterthought: transparency mean
 ## 10. Live updates — polling
 
 - No Supabase Realtime. The UI **polls**:
-  - Every ~2 seconds **while a check is `pending` or `running`**, then stops
+  - Every ~2 seconds **while a check is `running`**, then stops
   - Queues and notifications refresh on navigation and every ~30 seconds
 - Combined with **optimistic UI**, the app still feels immediate.
 
@@ -245,7 +249,7 @@ Affiliates are full users of the product, not an afterthought: transparency mean
 | Area | Events |
 |---|---|
 | Submissions | created, submitted, version created, withdrawn, draft deleted, moved |
-| Checks | check run (rules / AI, with **model and prompt version**), failed, retried |
+| Checks | check run (with **model and prompt version**), AI not finished, retried |
 | Flags | created (rule / AI / reviewer), confirmed, **dismissed with reason**, resolved, outdated, comment added |
 | Review | claimed / assigned, changes requested, **approved (which version)**, rejected |
 | Access | user invited, invitation revoked, user joined, role changed, user removed, workspace created, member added / removed |
@@ -284,14 +288,12 @@ app/                    Next.js routes (pages, layouts, server actions, API rout
 components/             UI components (shadcn/ui-based)
 lib/
   checks/               pipeline orchestration (extract → rules → AI)
-  rules/                rule engine + rule definitions (code, MVP)
+  rules/                rule engine (rules themselves are in the database)
   ai/                   Claude client, prompts, structured output schema
   page-fetch/           fetchPageText (SSRF guard, Readability, normalize, hash)
   extract/              per-type text + position extraction (text, email, PDF, image)
   diff/                 version diffing
   supabase/             server/client helpers (@supabase/ssr)
-config/
-  product-terms.ts      ClearPath's actual product terms
 supabase/
   migrations/           SQL migrations
   seed.sql              base seed data
@@ -339,7 +341,7 @@ When drift monitoring is built, its cron secret goes in Vercel (app side) and **
 Seeded once so the product isn't empty; everything after that is created in the app:
 - ClearPath organization, internal workspace, a few affiliate workspaces
 - First users (including dummy accounts) and roles
-- Rule definitions (in code) and product terms (config)
+- Starter rules and product terms, shipped in a migration (real base data, so they also reach production; `seed.sql` stays local-only)
 - Sample submissions across types
 
 ---
@@ -371,6 +373,5 @@ Seeded once so the product isn't empty; everything after that is created in the 
 | **Prompt caching** | Cost/latency optimization; add once checks work |
 | **PDF exam packet** | CSV export covers "audit-ready and exportable" |
 | **Email notifications** | In-app notifications first |
-| **Rule catalog in the database** (W12) | Rules live in code for the MVP |
-| **AI evaluation set** | Build the product first |
+| **AI evaluation set** | Build the product first; rule snapshots on check runs make it possible later |
 | **JavaScript-rendered pages** (headless browser / Exa) | Plain fetch first |

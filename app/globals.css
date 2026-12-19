@@ -307,3 +307,42 @@
     pointer-events: none;
   }
 }
+
+/* Flagged words in the content (design: Highlight). Tint, 2px underline in the severity's solid
+   color, and a numbered marker; stronger with a ring while its flag is selected. */
+@layer components {
+  .flag-highlight {
+    border-radius: 2px;
+    cursor: pointer;
+    text-decoration-line: underline;
+    text-decoration-thickness: 2px;
+    text-underline-offset: 3px;
+  }
+  .flag-highlight[data-severity="high"] { background: var(--highlight-high); text-decoration-color: var(--danger-solid); }
+  .flag-highlight[data-severity="medium"] { background: var(--highlight-medium); text-decoration-color: var(--warning-solid); }
+  .flag-highlight[data-severity="low"] { background: var(--highlight-low); text-decoration-color: var(--info-solid); }
+  .flag-highlight[data-active][data-severity="high"] { background: var(--highlight-high-active); }
+  .flag-highlight[data-active][data-severity="medium"] { background: var(--highlight-medium-active); }
+  .flag-highlight[data-active][data-severity="low"] { background: var(--highlight-low-active); }
+  .flag-highlight[data-active] { outline: 2px solid var(--ring); outline-offset: 1px; }
+
+  .flag-marker {
+    display: inline-block;
+    min-width: 16px;
+    margin-left: 1px;
+    padding: 0 4px;
+    border-radius: 999px;
+    color: white;
+    font-size: 10px;
+    line-height: 14px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    text-align: center;
+    vertical-align: super;
+    user-select: none;
+  }
+  .flag-marker[data-severity="high"] { background: var(--danger-solid); }
+  .flag-marker[data-severity="medium"] { background: var(--warning-solid); }
+  .flag-marker[data-severity="low"] { background: var(--info-solid); }
+  .flag-marker[data-active] { background: var(--primary); }
+}

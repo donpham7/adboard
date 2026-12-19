@@ -96,7 +96,7 @@ select throws_ok(
   'affiliate user cannot lower the risk score'
 );
 select throws_ok(
-  $$select public.refresh_risk_score('cccccccc-0000-4000-a000-00000000000a', '{}'::jsonb)$$,
+  $$select public.refresh_risk_score('cccccccc-0000-4000-a000-00000000000a')$$,
   '42501', null,
   'affiliate user cannot recompute the risk score'
 );
@@ -109,10 +109,7 @@ select set_config('request.jwt.claims', '{"sub":"aaaaaaaa-0000-4000-a000-0000000
 set local role authenticated;
 
 select is(
-  public.refresh_risk_score(
-    'cccccccc-0000-4000-a000-00000000000a',
-    '{"REGZ_TRIGGER_TERM_NO_APR":"high","UDAAP_MISLEADING_CLAIM":"medium"}'::jsonb
-  ),
+  public.refresh_risk_score('cccccccc-0000-4000-a000-00000000000a'),
   7::smallint,
   'refresh_risk_score: open high + open medium in an affiliate workspace -> 7'
 );
@@ -122,9 +119,9 @@ select is(
   'refresh_risk_score stores the score on the submission'
 );
 select throws_ok(
-  $$select public.refresh_risk_score('cccccccc-0000-4000-a000-00000000000a', '{"REGZ_TRIGGER_TERM_NO_APR":"high"}'::jsonb)$$,
-  '22023', null,
-  'refresh_risk_score refuses a catalog missing a flagged rule'
+  $$select public.refresh_risk_score('cccccccc-0000-4000-a000-0000000000ff')$$,
+  'P0002', null,
+  'refresh_risk_score refuses an unknown submission'
 );
 
 update public.flags set status = 'confirmed' where id = 'eeeeeeee-0000-4000-a000-000000000001';
@@ -198,10 +195,7 @@ update public.flags set status = 'resolved' where id = 'eeeeeeee-0000-4000-a000-
 update public.flags set status = 'dismissed', dismiss_reason = 'Context makes this clear'
   where id = 'eeeeeeee-0000-4000-a000-000000000002';
 select is(
-  public.refresh_risk_score(
-    'cccccccc-0000-4000-a000-00000000000a',
-    '{"REGZ_TRIGGER_TERM_NO_APR":"high","UDAAP_MISLEADING_CLAIM":"medium"}'::jsonb
-  ),
+  public.refresh_risk_score('cccccccc-0000-4000-a000-00000000000a'),
   1::smallint,
   'closed flags no longer count toward the risk score (affiliate floor of 1)'
 );

@@ -5,6 +5,15 @@ begin;
 create extension if not exists pgtap with schema extensions;
 select plan(12);
 
+-- Park any unassigned work already in a local database with a reviewer this test never uses,
+-- so "Start next review" only sees the fixture below.
+insert into auth.users (id, email, aud, role, email_confirmed_at) values
+  ('aaaaaaaa-0000-4000-a000-000000000099', 'parked@t.test', 'authenticated', 'authenticated', now());
+insert into public.profiles (id, email, role) values
+  ('aaaaaaaa-0000-4000-a000-000000000099', 'parked@t.test', 'compliance_reviewer');
+update public.submissions set assignee_id = 'aaaaaaaa-0000-4000-a000-000000000099'
+  where status = 'in_review' and assignee_id is null;
+
 -- ---------------------------------------------------------------------------
 -- Fixture: two reviewers, a manager, affiliate user A, and three in-review submissions in
 -- workspace A: S1 low risk but overdue (waiting 3 days), S2 high risk and new, S3 for decisions.

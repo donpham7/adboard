@@ -10,7 +10,7 @@ import {
   ListOrderedIcon,
   UnderlineIcon,
 } from "lucide-react"
-import { useState, type ReactNode } from "react"
+import { useEffect, useState, type ReactNode } from "react"
 
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -18,6 +18,8 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import type { RichTextDoc } from "@/lib/rich-text/doc"
 import { richTextExtensions } from "@/lib/rich-text/extensions"
+
+import { FLAG_SELECT_EVENT, FlagHighlights, flagHighlightsKey, type Highlight } from "./flag-highlights"
 import { cn } from "cn"
 
 type Props = {
@@ -28,12 +30,26 @@ type Props = {
   /** Shown at the right end of the toolbar, e.g. "Saved". */
   status?: ReactNode
   label?: string
+  /** Flagged words to highlight; they follow the text as it's edited. */
+  highlights?: Highlight[]
+  /** The selected flag, drawn stronger and scrolled into view. */
+  activeId?: string | null
+  onSelectHighlight?: (id: string) => void
 }
 
 /** The draft editor (design: Tiptap, toolbar B I U · H2 link list, "Saved" on the right). */
-export function RichTextEditor({ content, onChange, editable = true, status, label }: Props) {
+export function RichTextEditor({
+  content,
+  onChange,
+  editable = true,
+  status,
+  label,
+  highlights,
+  activeId = null,
+  onSelectHighlight,
+}: Props) {
   const editor = useEditor({
-    extensions: richTextExtensions,
+    extensions: [...richTextExtensions, FlagHighlights],
     content,
     editable,
     // Render on the client only, so server and browser HTML always match.
@@ -47,6 +63,29 @@ export function RichTextEditor({ content, onChange, editable = true, status, lab
     },
     onUpdate: ({ editor }) => onChange?.(editor.getJSON() as RichTextDoc),
   })
+
+  useEffect(() => {
+    if (!editor || !onSelectHighlight) return
+    const dom = editor.view.dom
+    const listener = (e: Event) => onSelectHighlight((e as CustomEvent<string>).detail)
+    dom.addEventListener(FLAG_SELECT_EVENT, listener)
+    return () => dom.removeEventListener(FLAG_SELECT_EVENT, listener)
+  }, [editor, onSelectHighlight])
+
+  useEffect(() => {
+    if (!editor || !highlights) return
+    editor.view.dispatch(editor.state.tr.setMeta(flagHighlightsKey, { highlights }))
+  }, [editor, highlights])
+
+  useEffect(() => {
+    if (!editor) return
+    editor.view.dispatch(editor.state.tr.setMeta(flagHighlightsKey, { activeId }))
+    if (activeId) {
+      editor.view.dom
+        .querySelector(`[data-flag="${CSS.escape(activeId)}"]`)
+        ?.scrollIntoView({ block: "center", behavior: "smooth" })
+    }
+  }, [editor, activeId])
 
   return (
     <div className="rounded-lg border bg-card">

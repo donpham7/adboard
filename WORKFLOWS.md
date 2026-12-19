@@ -17,7 +17,7 @@ Related docs: [PERSONAS.md](PERSONAS.md) · [ARCHITECTURE.md](ARCHITECTURE.md) �
 | **Submission** | One marketing asset going through review (URL, rich text, email, PDF, or image). |
 | **Draft** | The editable working copy of a submission. Submitting it creates a new version. |
 | **Version** | An immutable snapshot of a submission's content (v1, v2, …). |
-| **Flag** | A compliance issue: which rule it breaks (from the rule catalog), why, and a suggested fix. Found by fixed rules, by AI, or added by a reviewer. Has a status and a comment thread, and persists across versions. |
+| **Flag** | A compliance issue: which rule it breaks (from the rule library), why, and a suggested fix. Found by fixed rules, by AI, or added by a reviewer. Has a status and a comment thread, and persists across versions. |
 | **Risk score** | 1–10, calculated from the submission's open and confirmed flags; orders the review queue. |
 | **Audit log** | Append-only record of every action. |
 
@@ -98,16 +98,16 @@ open ──▶ confirmed ──▶ resolved
 
 ### W4. Automated check (system)
 
-1. **Stage 1 — fixed rules (instant, deterministic):** e.g.
+1. **Fixed rules (deterministic):** e.g.
    - Payment amount or rate stated without an APR disclosure (Reg Z trigger terms)
    - "Guaranteed approval", "no credit check" (UDAAP)
    - "Pre-approved" used for a prequalification product
    - Mortgage content missing NMLS ID / Equal Housing language
    - Rates or terms ClearPath doesn't actually offer (checked against the product terms config)
-2. **Stage 2 — AI review (async):** context and judgment (misleading claims, missing context, implied guarantees). On v2+, the AI receives the **previous flags as context** and reports which are still present.
-3. Each finding becomes a **Flag** that references a rule in the catalog, with its position in the content.
+2. **Claude review:** writes a specific explanation and fix for each rule finding, and finds judgment problems (misleading claims, missing context, implied guarantees). On v2+, it receives the **previous flags as context** and reports which are still present.
+3. Each finding becomes a **Flag** that references a rule, with its position in the content. All flags are saved together when the check finishes.
 4. The submission's **risk score** (1–10) is recalculated.
-5. If the AI stage fails, it retries automatically up to 3 times; after that the reviewer can still review with rule flags and retry the AI check.
+5. If Claude fails, it retries up to 3 times. After that the rule flags are kept with their general wording, and anyone reviewing or writing can try the AI check again.
 
 ### W5. Triage the queue
 **Who:** Compliance Reviewer, Compliance Manager
@@ -166,8 +166,8 @@ Per affiliate workspace:
 ### W12. Rule library
 **Who:** Compliance Manager
 
-- View, enable/disable, and test rules against sample text.
-- Rules live in code for the MVP and move to the database afterwards.
+- In the database. Add, edit, and switch off rules, and edit ClearPath's product terms; every change is audited.
+- Testing rules against sample text comes later.
 
 ### W9. Drift monitoring — built last
 **Who:** System; findings go to Reviewers

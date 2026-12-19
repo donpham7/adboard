@@ -18,8 +18,7 @@ Related docs: [PERSONAS.md](PERSONAS.md) · [WORKFLOWS.md](WORKFLOWS.md) · [ARC
 | `/submissions/[submissionId]` | Header (`Title — vX ⌄`, status, Compare, actions); content on the left (highlights or numbered boxes); flags + threads on the right; Activity tab. **Draft mode** for submitters (edit, Check, Submit), **review mode** for reviewers (confirm, dismiss, add flag, request changes, approve, reject). | Everyone |
 | `/dashboard` | Manager metrics + audit CSV export | Compliance manager |
 | `/scorecards` | One row per affiliate workspace: first-time approval rate, revisions, top violations, turnaround | Affiliate manager (compliance can view) |
-| `/settings` | One light page: members + roles, invite form, pending invites (revoke), create workspace / add member. Each role sees only what it can manage. | Compliance manager, affiliate manager |
-| `/rules` | Rule library (W12, later) | Compliance manager |
+| `/settings` | One light page: members + roles, invite form, pending invites (revoke), create workspace / add member. A **Rules** tab (rules + product terms, W12) for compliance managers. Each role sees only what it can manage. | Compliance manager, affiliate manager |
 
 - **Modals:** new submission (type, product, channel, folder → opens the draft), invite user, dismiss reason, request changes.
 - **Popovers:** notifications (bell), version dropdown.
@@ -38,14 +37,15 @@ Settings stays deliberately minimal; it isn't the focus.
 | 1 | **Foundation** | Next.js app, UI stack, Supabase helpers, CI; local database with all tables, RLS, storage, seed, pgTAP tests | ✅ Done |
 | 2 | **Auth + app shell** | Sign in, accept invite, sidebar, home by role, light `/settings` (invite by copyable link, add existing users to a workspace, members), typed Supabase clients. **First deploy to Vercel** with the cloud database migrated and evaluator logins created. | ✅ Done — live at https://adboard-self.vercel.app |
 | 3 | **Submit (rich text only)** | New-submission modal, Tiptap draft editor with autosave, Submit → v1 → In Review | ✅ Done |
-| 4 | **Rule engine + check pipeline** | Rule catalog + product terms config, Stage 1 rules, flags panel with highlights, risk score refreshed | |
+| 4 | **Rule engine + check pipeline** | `rules` + `product_terms` tables with a starter set (migration), rule engine, rules snapshot on each check, flags panel with highlights, risk score refreshed | ✅ Done |
 | 5 | **Review** | Queue views, claim / assign, confirm / dismiss / add flag, comment threads, request changes / approve / reject, activity history | |
-| 6 | **AI stage** | Claude check runs async with polling and retries; AI flags appear alongside rule flags | |
-| 7 | **Revise** | Version dropdown, Compare diff, carry-forward, outdated flags, back to the same reviewer | |
-| 8 | **Other content types** | URL (page fetcher), email (HTML / `.eml`), PDF, image | |
-| 9 | **Folders + ⌘K** | Folder tree, drag and drop, inline rename, command palette | |
-| 10 | **Reporting** | Manager dashboard, affiliate scorecards, audit CSV export, in-app notifications | |
-| 11 | **Polish** | Playwright E2E for the main workflow, invite management, final pass | |
+| 6 | **Rules tab** | Compliance managers add, edit, and switch off rules and edit product terms in `/settings`; changes audited | |
+| 7 | **Claude in the pipeline** | Claude step between rules and save: a specific fix for each rule finding, plus findings for the AI rules; retries, "AI check didn't finish" with Try again; `check_runs` loses `stage` and gains `ai_status` (migration) | |
+| 8 | **Revise** | Version dropdown, Compare diff, carry-forward, outdated flags, back to the same reviewer | |
+| 9 | **Other content types** | URL (page fetcher), email (HTML / `.eml`), PDF, image | |
+| 10 | **Folders + ⌘K** | Folder tree, drag and drop, inline rename, command palette | |
+| 11 | **Reporting** | Manager dashboard, affiliate scorecards, audit CSV export, in-app notifications | |
+| 12 | **Polish** | Playwright E2E for the main workflow, invite management, final pass | |
 
 Rich text goes first so the full review loop works early on the simplest input; the other content types plug into a pipeline that already works.
 
@@ -70,9 +70,9 @@ Review loop (from the design, supported by the database): **Start next review** 
 ## Notes for later steps
 
 - **Server-only writes.** Signed-in users can't write `check_runs`, `audit_events`, `notifications`, or a version's `extracted_text` / `position_map`. The Next.js server writes these with the service role key.
-- **Risk score.** Severity lives in the rule catalog (code), so the server calls `refresh_risk_score(submission_id, rule_severities)` after a check writes flags and after any flag status change.
+- **Risk score.** Severity lives in `rules`; the server calls `refresh_risk_score(submission_id)` after a check writes flags and after any flag status change.
 - **Files:** the `submission-files` bucket caps uploads at 25 MB; tighter per-type limits (images ≤ 10 MB) are checked in the app. When building submit, the **server** copies the draft file into the version folder and confirms it exists before the version is created.
-- **Approval** is blocked by the database while flags are open / confirmed or a check on the version is pending / running. A failed check doesn't block.
+- **Approval** is blocked by the database while flags are open / confirmed or a check on the version is running. A failed check doesn't block.
 - **Product and channel** can only change in draft or changes requested; content type never changes.
 - **Invite acceptance** lives under `/auth/` so it's reachable before sign-in. The database creates the profile and membership when the invited user confirms.
 - **Cloud auth settings:** `supabase/config.jsonc` only configures the local stack; don't `supabase config push` it to the cloud (it would copy local-only settings such as email confirmations off). The cloud project has sign-ups off, minimum password length 12, link expiry 86400 seconds (24 hours), site URL `https://adboard-self.vercel.app`, and redirect URLs for production and `adboard-*-donpham7.vercel.app` previews. Change these one at a time with a config file that declares only those settings.

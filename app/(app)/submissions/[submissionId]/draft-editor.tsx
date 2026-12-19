@@ -1,12 +1,13 @@
 "use client"
 
-import { EllipsisIcon, SendIcon, Trash2Icon } from "lucide-react"
+import { EllipsisIcon, SearchCheckIcon, SendIcon, Trash2Icon } from "lucide-react"
 import { useCallback, useEffect, useRef, useState, useTransition, type ReactNode } from "react"
 import { toast } from "sonner"
 
 import { Banner } from "@/components/common/banner"
 import { Field } from "@/components/common/field"
 import { RichTextEditor } from "@/components/editor/rich-text-editor"
+import { FlagsPanel, NoFlags, NotChecked } from "@/components/submissions/flags-panel"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -24,10 +25,12 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { Textarea } from "@/components/ui/textarea"
-import { isEmptyDoc, type RichTextDoc } from "@/lib/rich-text/doc"
+import { flagsToHighlights, type FlagView, type Highlight } from "@/lib/checks/flag-view"
+import { formatTime } from "@/lib/format"
+import { extractText, isEmptyDoc, type RichTextDoc } from "@/lib/rich-text/doc"
 import { NOTE_MAX } from "@/lib/submissions/labels"
 
-import { deleteDraft, saveDraft, submitDraft } from "../actions"
+import { checkDraft, deleteDraft, saveDraft, submitDraft } from "../actions"
 
 /** How long typing must pause before the draft saves. */
 const SAVE_DELAY_MS = 1000
@@ -71,6 +74,9 @@ export function DraftEditor({
   const [empty, setEmpty] = useState(() => isEmptyDoc(initialDoc))
   const [sendOpen, setSendOpen] = useState(false)
   const [deleteOpen, setDeleteOpen] = useState(false)
+  const [check, setCheck] = useState<{ flags: FlagView[]; highlights: Highlight[]; checkedAt: string } | null>(null)
+  const [checking, setChecking] = useState(false)
+  const [selectedId, setSelectedId] = useState<string | null>(null)
 
   const save = useCallback(async (): Promise<boolean> => {
     if (timer.current) {
@@ -118,6 +124,29 @@ export function DraftEditor({
     timer.current = setTimeout(() => void save(), SAVE_DELAY_MS)
   }
 
+  /** "Check for issues": the same rules compliance runs, as a private preview. */
+  async function runCheck() {
+    if (empty) {
+      toast.error("Add your copy before you check it.")
+      return
+    }
+    setChecking(true)
+    const doc = docRef.current
+    await save()
+    const result = await checkDraft(submissionId, doc)
+    setChecking(false)
+    if (!result.ok) {
+      toast.error(result.error)
+      return
+    }
+    setSelectedId(null)
+    setCheck({
+      flags: result.flags,
+      highlights: flagsToHighlights(result.flags, extractText(doc).segments),
+      checkedAt: result.checkedAt,
+    })
+  }
+
   // Warn before leaving with changes that haven't saved yet.
   useEffect(() => {
     function beforeUnload(e: BeforeUnloadEvent) {
@@ -153,6 +182,10 @@ export function DraftEditor({
             </DropdownMenuContent>
           </DropdownMenu>
         ) : null}
+        <Button variant="secondary" disabled={Boolean(locked) || checking} onClick={() => void runCheck()}>
+          <SearchCheckIcon />
+          {checking ? "Checking…" : "Check for issues"}
+        </Button>
         <Button
           variant="primary"
           disabled={Boolean(locked)}
@@ -169,17 +202,42 @@ export function DraftEditor({
         </Button>
       </header>
 
-      <div className="flex-1 overflow-y-auto px-6 py-6">
-        <div className="mx-auto flex max-w-[760px] flex-col gap-4">
-          {locked ? <Banner tone="info" title={locked} /> : null}
-          <RichTextEditor
-            content={initialDoc}
-            onChange={onChange}
-            editable={!locked}
-            status={SAVE_LABEL[saveState]}
-            label={`${title} copy`}
-          />
+      <div className="flex min-h-0 flex-1">
+        <div className="min-w-0 flex-1 overflow-y-auto px-6 py-6">
+          <div className="mx-auto flex max-w-[var(--content-measure)] flex-col gap-4">
+            {locked ? <Banner tone="info" title={locked} /> : null}
+            <RichTextEditor
+              content={initialDoc}
+              onChange={onChange}
+              editable={!locked}
+              status={SAVE_LABEL[saveState]}
+              label={`${title} copy`}
+              highlights={check?.highlights}
+              activeId={selectedId}
+              onSelectHighlight={setSelectedId}
+            />
+          </div>
         </div>
+        <FlagsPanel
+          title="Issues"
+          flags={check?.flags ?? []}
+          selectedId={selectedId}
+          onSelect={setSelectedId}
+          status={
+            check
+              ? `Checked at ${formatTime(check.checkedAt)}. Only you see this; compliance checks again when you send it.`
+              : null
+          }
+          empty={
+            check ? (
+              <NoFlags>No issues found by the rules.</NoFlags>
+            ) : (
+              <NotChecked>
+                Check for issues to see what compliance would flag. Only you see the results.
+              </NotChecked>
+            )
+          }
+        />
       </div>
 
       <SendDialog

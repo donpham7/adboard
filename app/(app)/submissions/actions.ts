@@ -4,9 +4,12 @@ import { refresh } from "next/cache"
 import { redirect } from "next/navigation"
 
 import { recordAudit } from "@/lib/audit"
+import { findingsToFlags, type FlagView, type RuleInfo } from "@/lib/checks/flag-view"
+import { checkDraftWithRules, checkVersionWithRules } from "@/lib/checks/rules-check"
 import { canCreateSubmissions } from "@/lib/auth/roles"
 import { getCurrentUser } from "@/lib/auth/session"
 import { emptyDoc, isEmptyDoc, isRichTextDoc } from "@/lib/rich-text/doc"
+import { isEditable } from "@/lib/submissions/labels"
 import {
   isUuid,
   parseNewSubmission,
@@ -160,8 +163,48 @@ export async function submitDraft(
     metadata: { version_number: version?.version_number ?? null, note: parsedNote.note },
   })
 
+  // Stage 1: the rules run right away, so reviewers open it with flags already in place.
+  await checkVersionWithRules(submissionId, versionId)
+
   refresh()
   return { ok: true }
+}
+
+export type DraftCheckResult =
+  | { ok: true; flags: FlagView[]; checkedAt: string }
+  | { ok: false; error: string }
+
+/**
+ * "Check for issues": runs the rules on the draft as it is now. Only a preview for the
+ * person writing it; nothing is flagged or audited.
+ */
+export async function checkDraft(submissionId: string, doc: unknown): Promise<DraftCheckResult> {
+  await getCurrentUser()
+  if (!isUuid(submissionId)) return { ok: false, error: "This draft can’t be found." }
+  if (!isRichTextDoc(doc)) return { ok: false, error: "This is too long to check. Split it into smaller pieces." }
+
+  // The person's own client decides whether they can see and edit this draft.
+  const supabase = await createClient()
+  const { data: submission } = await supabase
+    .from("submissions")
+    .select("status")
+    .eq("id", submissionId)
+    .maybeSingle()
+  if (!submission) return { ok: false, error: "This draft can’t be found." }
+  if (!isEditable(submission.status)) return { ok: false, error: "This was sent for review, so there’s nothing to check here." }
+
+  try {
+    const { findings, checkedAt } = await checkDraftWithRules(submissionId, doc)
+    const ids = [...new Set(findings.map((f) => f.ruleId))]
+    const { data: rules } = ids.length
+      ? await supabase.from("rules").select("id, title, severity, regulation, citation").in("id", ids)
+      : { data: [] as RuleInfo[] }
+    const byId = new Map((rules ?? []).map((r) => [r.id, r]))
+    return { ok: true, flags: findingsToFlags(findings, byId), checkedAt }
+  } catch (error) {
+    console.error("draft check failed", submissionId, error)
+    return { ok: false, error: "Couldn’t check it just now. Try again." }
+  }
 }
 
 export type DeleteResult = { ok: false; error: string }

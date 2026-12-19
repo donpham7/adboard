@@ -3,9 +3,11 @@ import { describe, expect, it } from "vitest"
 import {
   MAX_DOC_BYTES,
   emptyDoc,
+  extractText,
   isEmptyDoc,
   isRichTextDoc,
   plainText,
+  toDocRange,
   type RichTextDoc,
 } from "@/lib/rich-text/doc"
 
@@ -69,5 +71,26 @@ describe("what can be saved", () => {
   it("refuses a document over the size limit", () => {
     const huge = { type: "doc", content: [p("x".repeat(MAX_DOC_BYTES))] }
     expect(isRichTextDoc(huge)).toBe(false)
+  })
+})
+
+describe("finding flagged words in the editor", () => {
+  it("maps text offsets to editor positions across paragraphs and lists", () => {
+    const { text, segments } = extractText(ad)
+    const at = (word: string) => {
+      const start = text.indexOf(word)
+      return toDocRange(segments, start, start + word.length)
+    }
+    // doc > heading(1) "Spring rates" starts at position 1
+    expect(at("Spring")).toEqual({ from: 1, to: 7 })
+    // heading is 14 positions (12 chars + 2); the paragraph opens at 14, text at 15
+    expect(at("5.99% APR")).toEqual({ from: 26, to: 35 })
+    expect(at("No fees")).not.toBeNull()
+  })
+
+  it("gives nothing for offsets outside the text", () => {
+    const { segments } = extractText(ad)
+    expect(toDocRange(segments, 500, 510)).toBeNull()
+    expect(toDocRange(segments, 3, 3)).toBeNull()
   })
 })

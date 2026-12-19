@@ -26,7 +26,9 @@ auth.users ─1:1─ profiles ──┬──< workspace_members >── workspa
                                                                                └──< review_decisions
 ```
 
-**15 tables:** `profiles`, `invitations`, `workspaces`, `workspace_members`, `folders`, `submissions`, `submission_drafts`, `submission_versions`, `check_runs`, `flags`, `flag_occurrences`, `flag_comments`, `review_decisions`, `notifications`, and the append-only `audit_events`.
+Every flag points at a rule: `rules ──< flags`. `product_terms` holds one row per product.
+
+**17 tables:** `profiles`, `invitations`, `workspaces`, `workspace_members`, `folders`, `submissions`, `submission_drafts`, `submission_versions`, `rules`, `product_terms`, `check_runs`, `flags`, `flag_occurrences`, `flag_comments`, `review_decisions`, `notifications`, and the append-only `audit_events`.
 
 ---
 
@@ -41,9 +43,10 @@ auth.users ─1:1─ profiles ──┬──< workspace_members >── workspa
 | `product` | `personal_loan`, `credit_card`, `mortgage_prequal` |
 | `channel` | `web`, `social`, `email`, `sms`, `display_ad`, `search_ad`, `video`, `print`, `other` |
 | `submission_status` | `draft`, `in_review`, `changes_requested`, `approved`, `rejected`, `withdrawn` |
+| `rule_kind` | `banned_phrase`, `required_phrase`, `trigger_companion`, `product_terms`, `ai` |
+| `rule_severity` | `high`, `medium`, `low` |
 | `check_scope` | `draft`, `version` |
-| `check_stage` | `rules`, `ai` |
-| `check_status` | `pending`, `running`, `done`, `failed` |
+| `check_status` | `running`, `done`, `failed` |
 | `flag_source` | `rule`, `ai`, `manual` |
 | `flag_status` | `open`, `confirmed`, `dismissed`, `resolved`, `outdated` |
 | `match_kind` | `new`, `carried` |
@@ -223,7 +226,48 @@ Immutable snapshots.
 
 ---
 
-## 5. Checks and flags
+## 5. Rules, checks and flags
+
+### `rules`
+The rule catalog. Compliance managers add and edit rules in the app; the rule engine reads the active ones.
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | text PK | readable key, e.g. `UDAAP_GUARANTEED_APPROVAL` |
+| `title` | text | not null |
+| `regulation` | text | not null; e.g. Reg Z, UDAAP, ECOA, FTC |
+| `citation` | text | e.g. 12 CFR 1026.24(d) |
+| `description` | text | not null; what it checks; the default explanation on a flag |
+| `suggested_fix` | text | the default fix shown on a flag |
+| `severity` | `rule_severity` | not null |
+| `kind` | `rule_kind` | not null |
+| `params` | jsonb | what the kind needs: phrases, companions, how many words count as "nearby" |
+| `products` | `product[]` | where it applies; empty = all |
+| `channels` | `channel[]` | empty = all |
+| `content_types` | `content_type[]` | empty = all |
+| `workspace_kinds` | `workspace_kind[]` | empty = all |
+| `active` | boolean | default true |
+| `updated_by` | uuid FK → `profiles` | |
+| `created_at`, `updated_at` | timestamptz | |
+
+**Kinds**
+- `banned_phrase`: these words must not appear (e.g. "guaranteed approval"). Limited to a product, it covers product-specific wording such as "pre-approved" on mortgage prequalification.
+- `required_phrase`: these words must appear (e.g. NMLS ID on mortgage ads).
+- `trigger_companion`: when a trigger appears, a companion must appear within N words (e.g. a rate or payment needs "APR" nearby).
+- `product_terms`: numbers in the ad must fall within `product_terms` (e.g. no rate below the lowest APR offered).
+- `ai`: never matched by code; a category the AI reports under, so AI flags point at a real rule.
+
+Rules are never deleted, only switched off, so old flags keep their rule. A rule's `id` and `kind` never change. Everyone signed in can read rules; only compliance managers can add or edit them.
+
+### `product_terms`
+ClearPath's actual terms, one row per product. Edited by compliance managers.
+
+| Column | Type | Notes |
+|---|---|---|
+| `product` | `product` PK | |
+| `terms` | jsonb | not null; checked by the app. Loans: APR range, amounts, terms, fees. Cards: intro and ongoing APR, annual fee. Mortgage: NMLS ID. |
+| `updated_by` | uuid FK → `profiles` | |
+| `updated_at` | timestamptz | |
 
 ### `check_runs`
 
@@ -233,17 +277,19 @@ Immutable snapshots.
 | `submission_id` | uuid FK → `submissions` | not null |
 | `version_id` | uuid FK → `submission_versions` | null for draft checks |
 | `scope` | `check_scope` | `draft` or `version` |
-| `stage` | `check_stage` | `rules` or `ai` |
-| `status` | `check_status` | default `pending` |
-| `attempt` | smallint | 1–3 (auto-retry up to 3) |
+| `status` | `check_status` | default `running` |
+| `ai_status` | `check_status` | the Claude step; `failed` when it didn't finish (rule flags are still saved) |
+| `attempt` | smallint | Claude step attempts, 1–3 |
 | `error` | text | last failure |
-| `model` | text | e.g. `claude-opus-5-5` (AI stage) |
+| `model` | text | e.g. `claude-opus-5-5` |
 | `prompt_version` | text | version of the AI prompt used |
 | `draft_result` | jsonb | **draft checks only**: the flags found, overwritten on each check, never audited |
+| `rules_snapshot` | jsonb | the rules and product terms this check used, so any result can be reproduced or compared later |
 | `started_at`, `finished_at` | timestamptz | |
 | `created_at` | timestamptz | |
 
-- The UI polls `check_runs` while a run is `pending` or `running`.
+- One run per check: rules and Claude together. Flags are saved when the run ends.
+- The UI shows "Checking…" while a run is `running`.
 - **Version checks** write real `flags` and `flag_occurrences`; **draft checks** only fill `draft_result`.
 
 ### `flags`
@@ -253,7 +299,7 @@ One issue and its discussion thread. A flag persists across versions.
 |---|---|---|
 | `id` | uuid PK | |
 | `submission_id` | uuid FK → `submissions` | not null |
-| `rule_id` | text | not null; key into the **rule catalog** (code) |
+| `rule_id` | text FK → `rules` | not null |
 | `explanation` | text | not null; why *this* content breaks the rule |
 | `suggested_fix` | text | rewrite suggestion |
 | `source` | `flag_source` | `rule`, `ai`, or `manual` |
@@ -264,7 +310,7 @@ One issue and its discussion thread. A flag persists across versions.
 | `created_by` | uuid FK → `profiles` | set for `manual` flags |
 | `created_at` | timestamptz | |
 
-**From the rule catalog, not stored on the flag:** title, regulation, citation, and severity. Every flag, including AI and manual flags, references a catalog rule; the catalog includes AI-only rules (e.g. `UDAAP_MISLEADING_CLAIM`, `ECOA_DISCOURAGING_LANGUAGE`).
+**From `rules`, not stored on the flag:** title, regulation, citation, and severity. Every flag, including AI and manual flags, references a rule; `rules` includes AI-only rules (e.g. `UDAAP_MISLEADING_CLAIM`, `ECOA_DISCOURAGING_LANGUAGE`).
 
 **Status rules**
 - Only compliance reviewers and managers set `confirmed`, `dismissed`, or `resolved`.
@@ -372,6 +418,7 @@ In-app only.
 | Review | `submission.claimed`, `submission.assigned`, `review.changes_requested`, `review.approved`, `review.rejected` |
 | Access | `user.invited`, `invitation.revoked`, `user.joined`, `user.role_changed`, `user.removed`, `workspace.created`, `workspace.member_added`, `workspace.member_removed` |
 | Organization | `folder.created`, `folder.renamed`, `folder.moved`, `folder.deleted` |
+| Rules | `rule.created`, `rule.updated`, `product_terms.updated` |
 | Exports | `export.audit_csv` |
 
 Draft checks are not audited. Affiliates can read audit events for submissions in their workspaces; compliance staff can read all.
@@ -384,7 +431,7 @@ Deterministic, recalculated whenever a submission's flags change:
 
 ```
 score = sum over open + confirmed flags of severity points
-          high = 4, medium = 2, low = 1    (severity from the rule catalog)
+          high = 4, medium = 2, low = 1    (severity from rules)
         + 1 if the submission is in an affiliate workspace
 risk_score = clamp(score, 1, 10)
 ```
@@ -397,8 +444,6 @@ The review queue is ordered by `risk_score` (highest first), then by submission 
 
 | Item | Where |
 |---|---|
-| **Rule catalog** (id, title, regulation, citation, severity, check kind, scope) | TypeScript code; moves to the database after the MVP (W12) |
-| **Product terms** (ClearPath's actual APR ranges, amounts, terms, fees) | Config file |
 | **Saved views** (My queue, Unassigned, High risk, Affiliates) | Code, as query filters |
 | **Metrics** | SQL views, added once metrics are chosen |
 
@@ -422,6 +467,7 @@ Enforced in the database:
 - `folders.parent_id` and `submissions.folder_id` must belong to the same workspace.
 - `flags.dismiss_reason` is required when `status = dismissed`.
 - `risk_score` is between 1 and 10.
+- `rules` rows can't be deleted.
 - Row-Level Security on every table, following §2.
 
 Enforced in server code (and double-checked in the approval function):
@@ -438,6 +484,7 @@ Enforced in server code (and double-checked in the approval function):
 - `folders (workspace_id, parent_id)`
 - `submission_versions (submission_id, version_number)`
 - `check_runs (submission_id, scope, status)`
+- `rules (active)`
 - `flags (submission_id, status)`
 - `flag_occurrences (version_id)`
 - `flag_comments (flag_id, created_at)`

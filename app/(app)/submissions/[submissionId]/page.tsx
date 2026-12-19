@@ -6,12 +6,13 @@ import { Suspense } from "react"
 
 import { Banner } from "@/components/common/banner"
 import { PageSkeleton } from "@/components/common/page-skeleton"
-import { RichTextEditor } from "@/components/editor/rich-text-editor"
+import { NoFlags, NotChecked } from "@/components/submissions/flags-panel"
 import { StatusBadge } from "@/components/submissions/status-badge"
 import { canCreateSubmissions } from "@/lib/auth/roles"
 import { getCurrentUser } from "@/lib/auth/session"
 import { formatExact, formatWhen } from "@/lib/format"
-import { emptyDoc, isRichTextDoc, type RichTextDoc } from "@/lib/rich-text/doc"
+import { numberFlags, type FlagView } from "@/lib/checks/flag-view"
+import { emptyDoc, isRichTextDoc, type RichTextDoc, type TextSegment } from "@/lib/rich-text/doc"
 import {
   CHANNEL_LABEL,
   PRODUCT_LABEL,
@@ -22,11 +23,66 @@ import { isUuid } from "@/lib/submissions/validate"
 import { createClient } from "@/lib/supabase/server"
 
 import { DraftEditor } from "./draft-editor"
+import { VersionView } from "./version-view"
 
 export const metadata: Metadata = { title: "Submission" }
 
 function asDoc(value: unknown): RichTextDoc {
   return isRichTextDoc(value) ? value : emptyDoc()
+}
+
+function asSegments(positionMap: unknown): TextSegment[] {
+  const segments = (positionMap as { segments?: unknown } | null)?.segments
+  return Array.isArray(segments) ? (segments as TextSegment[]) : []
+}
+
+type Supabase = Awaited<ReturnType<typeof createClient>>
+
+/** The current version's flags, in reading order, and how its rules check went. */
+async function loadFlags(supabase: Supabase, submissionId: string, versionId: string) {
+  const [{ data: rows }, { data: run }] = await Promise.all([
+    supabase
+      .from("flags")
+      .select(
+        `id, rule_id, explanation, suggested_fix, source,
+         rule:rules!flags_rule_fk(title, severity, regulation, citation),
+         occurrences:flag_occurrences(version_id, quoted_text, location)`,
+      )
+      .eq("submission_id", submissionId),
+    supabase
+      .from("check_runs")
+      .select("status, finished_at")
+      .eq("version_id", versionId)
+      .eq("stage", "rules")
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle(),
+  ])
+
+  const flags = numberFlags(
+    (rows ?? []).flatMap((f) => {
+      const here = f.occurrences.find((o) => o.version_id === versionId)
+      if (!here || !f.rule) return []
+      const location = here.location as { start?: number; end?: number } | null
+      return [
+        {
+          id: f.id,
+          ruleId: f.rule_id,
+          title: f.rule.title,
+          severity: f.rule.severity,
+          regulation: f.rule.regulation,
+          citation: f.rule.citation,
+          explanation: f.explanation,
+          suggestedFix: f.suggested_fix,
+          source: f.source,
+          quote: here.quoted_text,
+          start: location?.start ?? null,
+          end: location?.end ?? null,
+        },
+      ]
+    }),
+  ) satisfies FlagView[]
+  return { flags, checkStatus: run?.status ?? null }
 }
 
 async function Submission({
@@ -47,7 +103,7 @@ async function Submission({
        workspace:workspaces!submissions_workspace_id_fkey(id, name),
        draft:submission_drafts(rich_text),
        current:submission_versions!submissions_current_version_fk(
-         version_number, rich_text, created_at, submit_note,
+         id, version_number, rich_text, position_map, created_at, submit_note,
          author:profiles!submission_versions_created_by_fkey(full_name, email)
        )`,
     )
@@ -94,39 +150,58 @@ async function Submission({
     )
   }
 
+  if (!current) {
+    return (
+      <div className="flex h-full flex-col">
+        <header className="flex items-center gap-3 border-b px-6 py-3">
+          <div className="flex min-h-8 min-w-0 flex-1 items-center gap-3">{header}</div>
+        </header>
+        <div className="mx-auto w-full max-w-[var(--content-measure)] px-6 py-6">
+          <Banner tone="neutral" title="This is still a draft">
+            It comes to compliance once it’s sent for review.
+          </Banner>
+        </div>
+      </div>
+    )
+  }
+
+  const { flags, checkStatus } = await loadFlags(supabase, submission.id, current.id)
+  const sender = current.author?.full_name || current.author?.email || "someone"
+
   return (
     <div className="flex h-full flex-col">
       <header className="flex items-center gap-3 border-b px-6 py-3">
         <div className="flex min-h-8 min-w-0 flex-1 items-center gap-3">{header}</div>
       </header>
-      <div className="flex-1 overflow-y-auto px-6 py-6">
-        <div className="mx-auto flex max-w-[760px] flex-col gap-4">
-          {current ? (
-            <>
-              <p className="text-muted-foreground">
-                Version {current.version_number} · Sent by{" "}
-                {current.author?.full_name || current.author?.email || "someone"} ·{" "}
-                <time dateTime={current.created_at} title={formatExact(current.created_at)}>
-                  {formatWhen(current.created_at)}
-                </time>
-              </p>
-              {current.submit_note ? (
-                <div className="rounded-lg border bg-card px-4 py-3">
-                  <p className="text-xs text-muted-foreground">Note from the sender</p>
-                  <p className="mt-1 text-[14px] leading-5 whitespace-pre-wrap">
-                    {current.submit_note}
-                  </p>
-                </div>
-              ) : null}
-              <RichTextEditor content={asDoc(current.rich_text)} editable={false} />
-            </>
+      <VersionView
+        doc={asDoc(current.rich_text)}
+        segments={asSegments(current.position_map)}
+        flags={flags}
+        panelStatus={checkStatus === "failed" ? "The automatic check didn’t finish. Review the copy yourself." : null}
+        empty={
+          checkStatus === "done" ? (
+            <NoFlags>The rules found no issues in this version.</NoFlags>
           ) : (
-            <Banner tone="neutral" title="This is still a draft">
-              It comes to compliance once it’s sent for review.
-            </Banner>
-          )}
-        </div>
-      </div>
+            <NotChecked>This version hasn’t been checked automatically.</NotChecked>
+          )
+        }
+        above={
+          <>
+            <p className="text-muted-foreground">
+              Version {current.version_number} · Sent by {sender} ·{" "}
+              <time dateTime={current.created_at} title={formatExact(current.created_at)}>
+                {formatWhen(current.created_at)}
+              </time>
+            </p>
+            {current.submit_note ? (
+              <div className="rounded-lg border bg-card px-4 py-3">
+                <p className="text-xs text-muted-foreground">Note from the sender</p>
+                <p className="mt-1 text-[14px] leading-5 whitespace-pre-wrap">{current.submit_note}</p>
+              </div>
+            ) : null}
+          </>
+        }
+      />
     </div>
   )
 }

@@ -9,13 +9,18 @@ export type AuditAction =
   | "submission.submitted"
   | "submission.version_created"
   | "submission.deleted_draft"
+  | "check.completed"
+  | "check.failed"
+  | "flag.created"
 
 type AuditEvent = {
   action: AuditAction
-  actorId: string
+  /** Null for the system (e.g. the rule engine). */
+  actorId: string | null
   workspaceId: string
   submissionId?: string
   versionId?: string
+  flagId?: string
   metadata?: Json
 }
 
@@ -26,16 +31,25 @@ type AuditEvent = {
  * thrown: the change itself has already happened.
  */
 export async function recordAudit(event: AuditEvent) {
+  await recordAudits([event])
+}
+
+/** Appends several events in one write. */
+export async function recordAudits(events: AuditEvent[]) {
+  if (events.length === 0) return
   const { error } = await createAdminClient()
     .from("audit_events")
-    .insert({
-      actor_id: event.actorId,
-      actor_kind: "user",
-      action: event.action,
-      workspace_id: event.workspaceId,
-      submission_id: event.submissionId ?? null,
-      version_id: event.versionId ?? null,
-      metadata: event.metadata ?? null,
-    })
-  if (error) console.error("audit write failed", event.action, error.message)
+    .insert(
+      events.map((event) => ({
+        actor_id: event.actorId,
+        actor_kind: event.actorId ? ("user" as const) : ("system" as const),
+        action: event.action,
+        workspace_id: event.workspaceId,
+        submission_id: event.submissionId ?? null,
+        version_id: event.versionId ?? null,
+        flag_id: event.flagId ?? null,
+        metadata: event.metadata ?? null,
+      })),
+    )
+  if (error) console.error("audit write failed", events[0].action, error.message)
 }
