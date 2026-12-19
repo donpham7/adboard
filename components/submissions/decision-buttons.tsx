@@ -29,7 +29,7 @@ export function DecisionButtons({
     <div className="flex shrink-0 items-center gap-2">
       {state.approveBlocked ? (
         <span
-          className="hidden h-7 items-center gap-1.5 rounded-md border border-warning-border bg-warning-bg px-2 text-xs font-medium whitespace-nowrap text-warning-fg lg:inline-flex"
+          className="hidden h-7 items-center gap-1.5 rounded-md border border-warning-border bg-warning-bg px-2 text-xs font-medium whitespace-nowrap text-warning-fg xl:inline-flex"
           id="approve-blocked"
         >
           <LockIcon className="size-3.5" aria-hidden />

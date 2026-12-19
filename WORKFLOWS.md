@@ -135,9 +135,9 @@ open ──▶ confirmed ──▶ resolved
 2. Edit the draft (refilled from the latest version) and re-check if wanted.
 3. Submit → creates **v2**. All checks re-run:
    - **Rule flags:** same rule + same quote → carried forward; gone → **outdated**.
-   - **AI flags:** the AI reports which previous flags are still present → carried forward; the rest → **outdated**.
+   - **AI and reviewer-added flags:** the AI reports which previous flags are still present → carried forward; the rest → **outdated**. Flags a reviewer already dismissed keep that decision.
    - Carried flags **keep their thread**; new issues become new flags.
-4. Status returns to **In Review** with the **same reviewer**, who can switch versions (`Name — vX ⌄`) and use **Compare** to see a v1 → v2 diff.
+4. Status returns to **In Review** with the **same reviewer**, who can switch versions (`Version N ⌄`) and use **Compare** to see a v1 → v2 diff.
 
 ### W8. Approve and record (system, on approval)
 

@@ -165,14 +165,14 @@ Submission content
 ## 6. Versions, diffs, and flag carry-forward
 
 - Each version is **immutable**. Submitters edit a **draft** (the working copy); submitting copies it into a new version.
-- **Header:** `Submission name — vX ⌄` dropdown; the **latest version is selected by default**.
-- **Compare:** the dropdown offers **"Compare with vN"**, showing an **inline red/green diff** of the text. PDFs and images are compared on their extracted text. The same diff view will be reused for drift (§7).
+- **Version dropdown:** `Version N ⌄` on the line above the ad, once there are two or more versions. The **latest version shows by default**; older versions open read-only (`?v=N`) with a note pointing to the latest.
+- **Compare:** the dropdown offers **"Compare with version N"** (`?compare=N`), an **inline red/green word diff**. A rewritten phrase shows as one removed block, then one added block. PDFs and images are compared on their extracted text. The same diff view will be reused for drift (§7).
 - **Carry-forward** on a new version (no separate matching step):
   - **Rule flags:** same rule + same normalized quote → carried forward.
-  - **AI flags:** The Claude step receives the previous version's flags and reports which are still present → carried forward.
+  - **AI and reviewer-added flags:** the Claude step receives them and reports which are still present (even if reworded) and where. If Claude doesn't finish, a flag whose words are still in the text is carried.
   - Carried flags **keep their thread**; anything else found becomes a new flag.
-  - Previous flags not found in the new version → `outdated`.
-- The flags panel shows each flag's history: **new**, **carried forward**, **outdated**.
+  - Previous flags not found in the new version → `outdated` if they were open or confirmed; dismissed or resolved flags keep their decision.
+- The flags panel marks carried flags **"First found in version N"** and lists outdated ones under **"Fixed in this version"**.
 
 ---
 

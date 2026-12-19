@@ -10,8 +10,9 @@ import { RichTextEditor, type TextSelection } from "@/components/editor/rich-tex
 import { DecisionButtons } from "@/components/submissions/decision-buttons"
 import { AddFlagHint, FlagsPanel } from "@/components/submissions/flags-panel"
 import { Button } from "@/components/ui/button"
-import { flagsToHighlights, type FlagView } from "@/lib/checks/flag-view"
+import { flagsToHighlights } from "@/lib/checks/flag-view"
 import { decisionState, isClosed, nextToReview, reviewProgress, type FlagStatus } from "@/lib/review/decision-state"
+import type { VersionFlag } from "@/lib/review/flag-history"
 import { holdDecision, pendingSubmissionIds } from "@/lib/review/pending-decisions"
 import { toTextRange, type RichTextDoc, type TextSegment } from "@/lib/rich-text/doc"
 
@@ -31,6 +32,7 @@ type Selection = { start: number; end: number; quote: string; top: number; left:
  * A sent version: the copy with its flagged words highlighted, and the flags panel with
  * threads and history. Selecting a flag or a highlight selects the other. With `review`,
  * compliance staff confirm and dismiss flags, add their own, and decide (design: review mode).
+ * An earlier version is `readOnly`: no review, and threads can be read but not replied to.
  */
 export function VersionView({
   submissionId,
@@ -41,6 +43,7 @@ export function VersionView({
   text,
   segments,
   flags,
+  gone,
   header,
   headerRight,
   above,
@@ -50,6 +53,8 @@ export function VersionView({
   checkRunning,
   review,
   replyHint,
+  readOnly = false,
+  compareView,
 }: {
   submissionId: string
   versionId: string
@@ -59,7 +64,9 @@ export function VersionView({
   /** The version's plain text, which flag positions refer to. */
   text: string
   segments: TextSegment[]
-  flags: FlagView[]
+  flags: VersionFlag[]
+  /** Flags this version fixed (they were in the version before). */
+  gone?: VersionFlag[]
   /** Breadcrumb, title, status and risk, rendered on the server. */
   header: ReactNode
   /** Before the decisions, e.g. who's reviewing. */
@@ -72,6 +79,9 @@ export function VersionView({
   checkRunning: boolean
   review: ReviewSetup | null
   replyHint: string
+  readOnly?: boolean
+  /** Shown instead of the copy, e.g. the changes since an earlier version. */
+  compareView?: ReactNode
 }) {
   const router = useRouter()
   const [selectedId, setSelectedId] = useState<string | null>(() => (review ? nextToReview(flags, null) : null))
@@ -250,7 +260,7 @@ export function VersionView({
   return (
     <>
       <header className="flex items-center gap-3 border-b px-6 py-3">
-        <div className="flex min-h-8 min-w-0 flex-1 items-center gap-3">{header}</div>
+        <div className="flex min-h-8 min-w-0 flex-1 items-center gap-3 overflow-hidden">{header}</div>
         {headerRight}
         {review ? (
           <DecisionButtons
@@ -268,16 +278,18 @@ export function VersionView({
         <div ref={contentRef} className="relative min-w-0 flex-1 overflow-y-auto px-6 py-6">
           <div className="mx-auto flex max-w-[var(--content-measure)] flex-col gap-4">
             {above}
-            <RichTextEditor
-              content={doc}
-              editable={false}
-              highlights={highlights}
-              activeId={selectedId}
-              onSelectHighlight={setSelectedId}
-              onSelectText={review ? onSelectText : undefined}
-            />
+            {compareView ?? (
+              <RichTextEditor
+                content={doc}
+                editable={false}
+                highlights={highlights}
+                activeId={selectedId}
+                onSelectHighlight={setSelectedId}
+                onSelectText={review ? onSelectText : undefined}
+              />
+            )}
           </div>
-          {review && selection ? (
+          {review && selection && !compareView ? (
             <div className="absolute z-20 -translate-x-1/2" style={{ top: selection.top, left: selection.left }}>
               <Button
                 size="sm"
@@ -299,6 +311,8 @@ export function VersionView({
 
         <FlagsPanel
           flags={optimisticFlags}
+          gone={gone}
+          readOnly={readOnly}
           selectedId={selectedId}
           onSelect={setSelectedId}
           status={panelStatus}

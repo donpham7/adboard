@@ -5,6 +5,7 @@ import { notFound } from "next/navigation"
 import { Suspense } from "react"
 
 import { Banner } from "@/components/common/banner"
+import { Button } from "@/components/ui/button"
 import { PageSkeleton } from "@/components/common/page-skeleton"
 import { ActivityFeed } from "@/components/submissions/activity-feed"
 import { NoFlags, NotChecked } from "@/components/submissions/flags-panel"
@@ -14,6 +15,7 @@ import { canCreateSubmissions, isCompliance } from "@/lib/auth/roles"
 import { getCurrentUser } from "@/lib/auth/session"
 import { formatExact, formatWhen } from "@/lib/format"
 import { numberFlags, type FlagView } from "@/lib/checks/flag-view"
+import { placeFlag, type VersionFlag } from "@/lib/review/flag-history"
 import { loadActivity } from "@/lib/review/load-activity"
 import { emptyDoc, isRichTextDoc, type RichTextDoc, type TextSegment } from "@/lib/rich-text/doc"
 import {
@@ -23,12 +25,16 @@ import {
   type SubmissionStatus,
 } from "@/lib/submissions/labels"
 import { isUuid } from "@/lib/submissions/validate"
+import { pickVersions, versionHref } from "@/lib/submissions/versions"
+import { wordDiff } from "@/lib/submissions/word-diff"
 import { createClient } from "@/lib/supabase/server"
 import { cn } from "cn"
 
 import { AiNotFinished } from "./ai-not-finished"
 import { AssigneeMenu } from "./assignee-menu"
+import { CompareText } from "./compare-text"
 import { DraftEditor } from "./draft-editor"
+import { VersionMenu } from "./version-menu"
 import { VersionView, type ReviewSetup } from "./version-view"
 
 // Sending, checking a draft and "Try again" wait for Claude, with up to 3 attempts.
@@ -49,8 +55,17 @@ type Supabase = Awaited<ReturnType<typeof createClient>>
 
 const personName = (p: { full_name: string | null; email: string } | null) => p?.full_name || p?.email || null
 
-/** A version's flags in reading order, with their threads, and how its check went. */
-async function loadFlags(supabase: Supabase, submissionId: string, versionId: string) {
+/**
+ * A version's flags in reading order, with their threads and the version each was first found
+ * in; the flags it fixed (`gone`); and how its check went. `versionNumbers` maps every version's
+ * id to its number.
+ */
+async function loadFlags(
+  supabase: Supabase,
+  submissionId: string,
+  version: { id: string; version_number: number },
+  versionNumbers: Map<string, number>,
+) {
   const [{ data: rows }, { data: run }] = await Promise.all([
     supabase
       .from("flags")
@@ -65,42 +80,51 @@ async function loadFlags(supabase: Supabase, submissionId: string, versionId: st
     supabase
       .from("check_runs")
       .select("status, ai_status")
-      .eq("version_id", versionId)
+      .eq("version_id", version.id)
       .order("created_at", { ascending: false })
       .limit(1)
       .maybeSingle(),
   ])
 
-  const flags: FlagView[] = numberFlags(
-    (rows ?? []).flatMap((f) => {
-      const here = f.occurrences.find((o) => o.version_id === versionId)
-      if (!here || !f.rule) return []
-      const location = here.location as { start?: number; end?: number } | null
-      return [
-        {
-          id: f.id,
-          ruleId: f.rule_id,
-          title: f.rule.title,
-          severity: f.rule.severity,
-          regulation: f.rule.regulation,
-          citation: f.rule.citation,
-          explanation: f.explanation,
-          suggestedFix: f.suggested_fix,
-          source: f.source,
-          quote: here.quoted_text,
-          start: location?.start ?? null,
-          end: location?.end ?? null,
-          status: f.status,
-          dismissReason: f.dismiss_reason,
-          addedBy: personName(f.creator),
-          comments: [...f.comments]
-            .sort((x, y) => x.created_at.localeCompare(y.created_at))
-            .map((c) => ({ id: c.id, author: personName(c.author) ?? "Someone", body: c.body, createdAt: c.created_at })),
-        },
-      ]
-    }),
-  )
-  return { flags, checkStatus: run?.status ?? null, aiStatus: run?.ai_status ?? null }
+  const here: Omit<VersionFlag, "number">[] = []
+  const gone: Omit<FlagView, "number">[] = []
+  for (const f of rows ?? []) {
+    if (!f.rule) continue
+    const occurrences = f.occurrences.map((o) => ({ ...o, versionNumber: versionNumbers.get(o.version_id) ?? 0 }))
+    const place = placeFlag(occurrences, f.status, version.version_number)
+    if (!place) continue
+    const location = place.occurrence.location as { start?: number; end?: number } | null
+    const view: Omit<FlagView, "number"> = {
+      id: f.id,
+      ruleId: f.rule_id,
+      title: f.rule.title,
+      severity: f.rule.severity,
+      regulation: f.rule.regulation,
+      citation: f.rule.citation,
+      explanation: f.explanation,
+      suggestedFix: f.suggested_fix,
+      source: f.source,
+      quote: place.occurrence.quoted_text,
+      start: location?.start ?? null,
+      end: location?.end ?? null,
+      status: f.status,
+      dismissReason: f.dismiss_reason,
+      addedBy: personName(f.creator),
+      comments: [...f.comments]
+        .sort((x, y) => x.created_at.localeCompare(y.created_at))
+        .map((c) => ({ id: c.id, author: personName(c.author) ?? "Someone", body: c.body, createdAt: c.created_at })),
+    }
+    if (place.kind === "here") here.push({ ...view, firstFound: place.firstFound })
+    // Fixed flags keep their old words in the panel, with no highlight in this text.
+    else gone.push(view)
+  }
+
+  return {
+    flags: numberFlags(here),
+    gone: numberFlags(gone).map((f) => ({ ...f, start: null, end: null })),
+    checkStatus: run?.status ?? null,
+    aiStatus: run?.ai_status ?? null,
+  }
 }
 
 /** What a compliance reviewer needs to act: rules for Add flag, colleagues, what's next. */
@@ -128,11 +152,13 @@ async function loadReview(supabase: Supabase, submissionId: string, userId: stri
 
 async function Submission({
   params,
+  searchParams,
 }: {
   params: PageProps<"/submissions/[submissionId]">["params"]
+  searchParams: PageProps<"/submissions/[submissionId]">["searchParams"]
 }) {
   const user = await getCurrentUser()
-  const { submissionId } = await params
+  const [{ submissionId }, query] = await Promise.all([params, searchParams])
   if (!isUuid(submissionId)) notFound()
 
   const supabase = await createClient()
@@ -145,7 +171,8 @@ async function Submission({
        submitter:profiles!submissions_submitted_by_fkey(full_name, email),
        assignee:profiles!submissions_assignee_id_fkey(id, full_name, email),
        draft:submission_drafts(rich_text),
-       current:submission_versions!submissions_current_version_fk(
+       current:submission_versions!submissions_current_version_fk(id, version_number),
+       versions:submission_versions!submission_versions_submission_id_fkey(
          id, version_number, rich_text, extracted_text, position_map, created_at, submit_note,
          author:profiles!submission_versions_created_by_fkey(full_name, email)
        )`,
@@ -159,10 +186,17 @@ async function Submission({
   const editing = isEditable(status) && canCreateSubmissions(user.role)
   const staffView = isCompliance(user.role)
   const nextVersion = (current?.version_number ?? 0) + 1
+  const versionNumbers = new Map(submission.versions.map((v) => [v.id, v.version_number]))
+
+  // Which sent version to show (?v=) and what to compare it with (?compare=); drafts edit the latest.
+  const latest = current?.version_number ?? 0
+  const picked = pickVersions([...versionNumbers.values()], latest, query)
+  const viewed = submission.versions.find((v) => v.version_number === picked.viewed) ?? null
+  const isLatest = viewed?.id === current?.id
 
   const header = (
     <>
-      <nav aria-label="Breadcrumb" className="flex shrink-0 items-center gap-1 text-muted-foreground">
+      <nav aria-label="Breadcrumb" className="hidden shrink-0 items-center gap-1 text-muted-foreground xl:flex">
         <Link
           href={`/workspace/${submission.workspace?.id}`}
           className="rounded-sm hover:text-foreground"
@@ -173,7 +207,7 @@ async function Submission({
       </nav>
       <h1 className="min-w-24 truncate text-[15px] leading-[22px] font-semibold">{submission.title}</h1>
       <StatusBadge status={status} className="shrink-0" />
-      {staffView && status === "in_review" ? <RiskScore score={submission.risk_score} label className="shrink-0" /> : null}
+      {staffView && status === "in_review" ? <RiskScore score={submission.risk_score} label className="hidden shrink-0 xl:inline-flex" /> : null}
       <span
         className={cn(
           "hidden min-w-0 shrink-[4] truncate text-muted-foreground lg:inline",
@@ -190,7 +224,7 @@ async function Submission({
     let sentBack = null
     if (status === "changes_requested" && current) {
       const [{ flags }, { data: decision }] = await Promise.all([
-        loadFlags(supabase, submission.id, current.id),
+        loadFlags(supabase, submission.id, current, versionNumbers),
         supabase
           .from("review_decisions")
           .select("note, decider:profiles!review_decisions_decided_by_fkey(full_name, email)")
@@ -221,11 +255,11 @@ async function Submission({
     )
   }
 
-  if (!current) {
+  if (!current || !viewed) {
     return (
       <div className="flex h-full flex-col">
         <header className="flex items-center gap-3 border-b px-6 py-3">
-          <div className="flex min-h-8 min-w-0 flex-1 items-center gap-3">{header}</div>
+          <div className="flex min-h-8 min-w-0 flex-1 items-center gap-3 overflow-hidden">{header}</div>
         </header>
         <div className="mx-auto w-full max-w-[var(--content-measure)] px-6 py-6">
           <Banner tone="neutral" title="This is still a draft">
@@ -236,13 +270,16 @@ async function Submission({
     )
   }
 
-  const reviewing = staffView && status === "in_review"
-  const [{ flags, checkStatus, aiStatus }, review] = await Promise.all([
-    loadFlags(supabase, submission.id, current.id),
+  // Only the latest version is reviewed; earlier ones are for reading.
+  const reviewing = staffView && status === "in_review" && isLatest
+  const [{ flags, gone, checkStatus, aiStatus }, review] = await Promise.all([
+    loadFlags(supabase, submission.id, viewed, versionNumbers),
     reviewing ? loadReview(supabase, submission.id, user.id) : null,
   ])
   const activity = await loadActivity(submission.id, new Map(flags.map((f) => [f.id, f.number])))
-  const sender = personName(current.author) ?? "someone"
+  const comparedWith =
+    picked.compare === null ? null : submission.versions.find((v) => v.version_number === picked.compare)
+  const sender = personName(viewed.author) ?? "someone"
   const submitterName = personName(submission.submitter) ?? "the writer"
   const partner = submission.workspace?.kind === "affiliate"
   const checkRunning = checkStatus === "pending" || checkStatus === "running"
@@ -253,16 +290,28 @@ async function Submission({
   return (
     <div className="flex h-full flex-col">
       <VersionView
-        // A fresh view per version: moving between submissions starts clean.
-        key={current.id}
+        // A fresh view per version: moving between versions or submissions starts clean.
+        key={viewed.id}
         submissionId={submission.id}
-        versionId={current.id}
-        versionNumber={current.version_number}
+        versionId={viewed.id}
+        versionNumber={viewed.version_number}
         title={submission.title}
-        doc={asDoc(current.rich_text)}
-        text={current.extracted_text ?? ""}
-        segments={asSegments(current.position_map)}
+        doc={asDoc(viewed.rich_text)}
+        text={viewed.extracted_text ?? ""}
+        segments={asSegments(viewed.position_map)}
         flags={flags}
+        gone={gone}
+        readOnly={!isLatest}
+        compareView={
+          comparedWith ? (
+            <CompareText
+              parts={wordDiff(comparedWith.extracted_text ?? "", viewed.extracted_text ?? "")}
+              from={comparedWith.version_number}
+              to={viewed.version_number}
+              closeHref={versionHref(submission.id, { viewed: viewed.version_number, latest })}
+            />
+          ) : null
+        }
         header={header}
         headerRight={
           review ? (
@@ -293,8 +342,8 @@ async function Submission({
           ) : checkStatus === "done" && aiStatus === "failed" ? (
             <AiNotFinished
               submissionId={submission.id}
-              versionId={current.id}
-              canRetry={status === "in_review"}
+              versionId={viewed.id}
+              canRetry={status === "in_review" && isLatest}
             />
           ) : null
         }
@@ -314,16 +363,39 @@ async function Submission({
         activity={<ActivityFeed items={activity} />}
         above={
           <>
-            <p className="text-muted-foreground">
-              Version {current.version_number} · Sent by {sender} ·{" "}
-              <time dateTime={current.created_at} title={formatExact(current.created_at)}>
-                {formatWhen(current.created_at)}
+            {isLatest ? null : (
+              <Banner
+                tone="neutral"
+                title={`You’re looking at version ${viewed.version_number}`}
+                action={
+                  <Button size="sm" nativeButton={false} render={<Link href={versionHref(submission.id, { viewed: latest, latest })} />}>
+                    Go to version {latest}
+                  </Button>
+                }
+              >
+                Version {latest} is the latest.
+              </Banner>
+            )}
+            <p className="flex flex-wrap items-center gap-x-1 text-muted-foreground">
+              {versionNumbers.size > 1 ? (
+                <VersionMenu
+                  submissionId={submission.id}
+                  versions={[...versionNumbers.values()]}
+                  viewed={viewed.version_number}
+                  compare={picked.compare}
+                />
+              ) : (
+                <>Version {viewed.version_number}</>
+              )}{" "}
+              · Sent by {sender} ·{" "}
+              <time dateTime={viewed.created_at} title={formatExact(viewed.created_at)}>
+                {formatWhen(viewed.created_at)}
               </time>
             </p>
-            {current.submit_note ? (
+            {viewed.submit_note ? (
               <div className="rounded-lg border bg-card px-4 py-3">
                 <p className="text-xs text-muted-foreground">Note from the sender</p>
-                <p className="mt-1 text-[14px] leading-5 whitespace-pre-wrap">{current.submit_note}</p>
+                <p className="mt-1 text-[14px] leading-5 whitespace-pre-wrap">{viewed.submit_note}</p>
               </div>
             ) : null}
           </>
@@ -333,10 +405,10 @@ async function Submission({
   )
 }
 
-export default function SubmissionPage({ params }: PageProps<"/submissions/[submissionId]">) {
+export default function SubmissionPage({ params, searchParams }: PageProps<"/submissions/[submissionId]">) {
   return (
     <Suspense fallback={<PageSkeleton />}>
-      <Submission params={params} />
+      <Submission params={params} searchParams={searchParams} />
     </Suspense>
   )
 }

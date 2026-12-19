@@ -318,7 +318,7 @@ One issue and its discussion thread. A flag persists across versions.
 **Status rules**
 - Only compliance reviewers and managers set `confirmed`, `dismissed`, or `resolved`.
 - A reviewer can set a `confirmed` or `dismissed` flag back to `open` (reopen). A manual flag must use an active rule.
-- The system sets `outdated` when a flag has no occurrence in the latest version.
+- The system sets `outdated` when an `open` or `confirmed` flag is gone from a new version. A `dismissed` or `resolved` flag that is gone keeps its status.
 - A submission cannot be approved while any of its flags is `open` or `confirmed`.
 
 ### `flag_occurrences`
@@ -343,9 +343,9 @@ PDF coordinates come from pdf.js; image boxes are pixel coordinates on the origi
 
 **Carry-forward on a new version**
 - Rule flags: same `rule_id` + same normalized quote → `carried`.
-- AI flags: the AI receives the previous version's flags and reports which are still present → `carried`.
-- Anything else found → a new flag with a `new` occurrence.
-- Previous flags with no occurrence in the new version → `outdated`.
+- AI and reviewer-added flags: Claude receives them and says which are still present, even if reworded, and where → `carried`. If the AI check doesn't finish, a flag whose quote is still in the text (or that was about the whole ad) is carried.
+- Anything else found → a new flag with a `new` occurrence. A new AI finding in the same place as a carried flag of the same rule is dropped.
+- Previous `open` or `confirmed` flags with no occurrence in the new version → `outdated`.
 
 ### `flag_comments`
 

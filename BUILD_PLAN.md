@@ -15,7 +15,7 @@ Related docs: [PERSONAS.md](PERSONAS.md) · [WORKFLOWS.md](WORKFLOWS.md) · [ARC
 | `/` | Redirects to your home page by role | Everyone |
 | `/queue?view=self\|unassigned\|high-risk\|affiliates` | Review queue ordered by risk score; claim / assign | Compliance reviewer, compliance manager |
 | `/workspace/[workspaceId]` | Folder tree + submissions list (`?folder=`) | Marketer, affiliate user, anyone browsing |
-| `/submissions/[submissionId]` | Header (`Title — vX ⌄`, status, Compare, actions); content on the left (highlights or numbered boxes); flags + threads on the right; Activity tab. **Draft mode** for submitters (edit, Check, Submit), **review mode** for reviewers (confirm, dismiss, add flag, request changes, approve, reject). | Everyone |
+| `/submissions/[submissionId]` | Header (title, status, actions); `Version N ⌄` with Compare above the content; content on the left (highlights or numbered boxes); flags + threads on the right; Activity tab. **Draft mode** for submitters (edit, Check, Submit), **review mode** for reviewers (confirm, dismiss, add flag, request changes, approve, reject). | Everyone |
 | `/dashboard` | Manager metrics + audit CSV export | Compliance manager |
 | `/scorecards` | One row per affiliate workspace: first-time approval rate, revisions, top violations, turnaround | Affiliate manager (compliance can view) |
 | `/settings` | One light page: members + roles, invite form, pending invites (revoke), create workspace / add member. A **Rules** tab (rules + product terms, W12) for compliance managers. Each role sees only what it can manage. | Compliance manager, affiliate manager |
@@ -41,7 +41,7 @@ Settings stays deliberately minimal; it isn't the focus.
 | 5 | **Review** | Queue views, claim / assign, confirm / dismiss / add flag, comment threads, request changes / approve / reject, activity history | ✅ Done |
 | 6 | **Rules tab** | Compliance managers add, edit, and switch off rules and edit product terms in `/settings`; changes audited. **Suggested rules:** the Rules tab lists repeated "Something else" flags so a manager can turn one into a rule. | ✅ Done |
 | 7 | **Claude in the pipeline** | Claude step between rules and save: a specific fix for each rule finding, plus findings for the AI rules; retries, "AI check didn't finish" with Try again; `check_runs` loses `stage` and gains `ai_status` (migration). The three "needs wording nearby" starter rules become AI rules written in plain words, and compliance managers can add their own AI rules in the Rules tab. | ✅ Done |
-| 8 | **Revise** | Version dropdown, Compare diff, carry-forward, outdated flags, back to the same reviewer | |
+| 8 | **Revise** | Version dropdown (`?v=N`), Compare word diff (`?compare=N`), carry-forward (rule flags by rule and words; Claude judges AI and reviewer flags), outdated flags under "Fixed in this version", back to the same reviewer | ✅ Done |
 | 9 | **Other content types** | URL (page fetcher), email (HTML / `.eml`), PDF, image | |
 | 10 | **Folders + ⌘K** | Folder tree, drag and drop, inline rename, command palette | |
 | 11 | **Reporting** | Manager dashboard, affiliate scorecards, audit CSV export, in-app notifications | |

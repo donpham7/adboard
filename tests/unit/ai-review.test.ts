@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest"
 vi.mock("server-only", () => ({}))
 
 import { reviewWithClaude, type Ask } from "@/lib/ai/claude"
-import { applyReview, buildPrompt, locateQuote, type ReviewInput, type ReviewOutput } from "@/lib/ai/review"
+import { applyReview, buildPrompt, locateQuote, previousFromReview, type ReviewInput, type ReviewOutput } from "@/lib/ai/review"
 
 const text = "Borrow up to $40,000. Just $199/mo. Everyone's approved, guaranteed!"
 
@@ -34,6 +34,7 @@ function input(over: Partial<ReviewInput> = {}): ReviewInput {
         citation: "12 CFR 1026.24(d)",
       },
     ],
+    previousFlags: [],
     regulations: "## TILA\nDisclose the APR.",
     ...over,
   }
@@ -49,6 +50,7 @@ const answer = (over: Partial<ReviewOutput> = {}): ReviewOutput => ({
       suggested_fix: "Just $199/mo. at 9.99% APR for 36 months.",
     },
   ],
+  previous_flags: [],
   ...over,
 })
 
@@ -160,5 +162,42 @@ describe("reviewWithClaude", () => {
     await vi.runAllTimersAsync()
     expect(await result).toMatchObject({ ok: true, attempts: 2 })
     vi.useRealTimers()
+  })
+})
+
+describe("previous flags on a new version", () => {
+  const prev = [
+    { ruleId: "UDAAP_MISLEADING_CLAIM", title: "Misleading claim", quote: "Everyone's approved", explanation: "Not true." },
+    { ruleId: "REGZ_TRIGGER_TERM_NO_APR", title: "Payment without the APR", quote: "$150/mo", explanation: "No APR." },
+    { ruleId: "UDAAP_MISLEADING_CLAIM", title: "Misleading claim", quote: null, explanation: "Hides the fees." },
+  ]
+
+  it("lists them in the prompt and asks which are still there", () => {
+    const { user } = buildPrompt(input({ previousFlags: prev }))
+    expect(user).toContain("<previous_flags>")
+    expect(user).toContain('1. Misleading claim. Not true. Quoted then: "Everyone\'s approved"')
+    expect(user).toContain("3. Misleading claim. Hides the fees. About the ad as a whole.")
+    expect(buildPrompt(input()).user).toContain("Return an empty previous_flags list.")
+  })
+
+  it("places the ones still present in the new text, and marks the rest gone", () => {
+    const decided = previousFromReview(
+      input({ previousFlags: prev }),
+      answer({
+        previous_flags: [
+          { number: 1, still_present: true, quote: "Everyone's approved, guaranteed!" },
+          { number: 2, still_present: false, quote: null },
+          { number: 3, still_present: true, quote: null },
+        ],
+      }),
+    )
+    expect(decided[0]).toMatchObject({ quote: "Everyone's approved, guaranteed!" })
+    expect(decided[1]).toBe("gone")
+    expect(decided[2]).toEqual({ start: null, end: null, quote: null })
+  })
+
+  it("keeps a flag Claude didn't answer about", () => {
+    const [first] = previousFromReview(input({ previousFlags: prev.slice(0, 1) }), answer())
+    expect(first).toMatchObject({ quote: "Everyone's approved" })
   })
 })

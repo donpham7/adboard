@@ -179,7 +179,7 @@ export function DraftEditor({
   return (
     <>
       <header className="flex items-center gap-3 border-b px-6 py-3">
-        <div className="flex min-w-0 flex-1 items-center gap-3">{header}</div>
+        <div className="flex min-w-0 flex-1 items-center gap-3 overflow-hidden">{header}</div>
         {canDelete ? (
           <DropdownMenu>
             <DropdownMenuTrigger

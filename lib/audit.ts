@@ -16,6 +16,7 @@ export type AuditAction =
   | "flag.confirmed"
   | "flag.dismissed"
   | "flag.reopened"
+  | "flag.outdated"
   | "flag.comment_added"
   | "submission.claimed"
   | "submission.assigned"

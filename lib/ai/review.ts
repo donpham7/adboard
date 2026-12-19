@@ -7,7 +7,7 @@ import type { Finding, ProductTerms, Scope } from "@/lib/rules/engine"
 // without calling Claude; lib/ai/claude.ts makes the call.
 
 /** Bump when the prompt or the answer's shape changes; it's stored on every check run. */
-export const PROMPT_VERSION = "2026-12-19.1"
+export const PROMPT_VERSION = "2026-12-19.2"
 
 export type RuleContext = {
   id: string
@@ -27,6 +27,8 @@ export type ReviewInput = {
   findingRules: Map<string, RuleContext>
   /** AI rules that apply to this ad: Claude looks for these itself. */
   aiRules: RuleContext[]
+  /** On a new version: the previous version's AI and reviewer flags; Claude says which are still there. */
+  previousFlags: { ruleId: string; title: string; quote: string | null; explanation: string }[]
   /** The regulations, in plain words (REGULATIONS.md). */
   regulations: string
 }
@@ -45,6 +47,13 @@ export const ReviewOutput = z.object({
       quote: z.string().nullable(),
       explanation: z.string(),
       suggested_fix: z.string().nullable(),
+    }),
+  ),
+  previous_flags: z.array(
+    z.object({
+      number: z.number().int(),
+      still_present: z.boolean(),
+      quote: z.string().nullable(),
     }),
   ),
 })
@@ -110,8 +119,40 @@ ${lines.join("\n")}
     parts.push("Return an empty ai_findings list.")
   }
 
+  if (input.previousFlags.length > 0) {
+    const lines = input.previousFlags.map(
+      (f, i) =>
+        `${i + 1}. ${f.title}. ${f.explanation} ${f.quote ? `Quoted then: "${f.quote}"` : "About the ad as a whole."}`,
+    )
+    parts.push(`This is a new version of the ad. Reviewers flagged these problems in the previous version. For each one, return its number, whether the problem is still in this version (even if reworded), and the exact words from this version where it is (null if it's gone or about the ad as a whole). Don't report these again as new ai_findings.
+<previous_flags>
+${lines.join("\n")}
+</previous_flags>`)
+  } else {
+    parts.push("Return an empty previous_flags list.")
+  }
+
   return { system, user: parts.join("\n\n") }
 }
+
+/** Claude's answer about each previous flag: where it is now, or "gone". */
+export function previousFromReview(input: ReviewInput, output: ReviewOutput): (Place | "gone")[] {
+  const answers = new Map(output.previous_flags.map((p) => [p.number, p]))
+  return input.previousFlags.map((flag, i) => {
+    const a = answers.get(i + 1)
+    // No answer: keep it (never close a flag on silence).
+    if (!a) return keepAt(input.text, flag.quote)
+    if (!a.still_present) return "gone"
+    return keepAt(input.text, a.quote ?? flag.quote)
+  })
+}
+
+function keepAt(text: string, quote: string | null): Place {
+  const at = quote ? locateQuote(text, quote) : null
+  return at ? { ...at, quote: text.slice(at.start, at.end) } : { start: null, end: null, quote: null }
+}
+
+type Place = { start: number | null; end: number | null; quote: string | null }
 
 /**
  * Turns Claude's answer into the check's findings: each rule finding with Claude's wording

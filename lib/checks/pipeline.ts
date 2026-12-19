@@ -1,7 +1,8 @@
 import "server-only"
 
 import { loadRegulations, reviewWithClaude, AI_MODEL, PROMPT_VERSION, type AiResult } from "@/lib/ai/claude"
-import { applyReview, type CheckFinding, type ReviewInput, type RuleContext } from "@/lib/ai/review"
+import { applyReview, previousFromReview, type CheckFinding, type ReviewInput, type RuleContext } from "@/lib/ai/review"
+import { matchByQuote, matchRuleFlags, samePlace, toOutdate, type Place, type PreviousFlag } from "@/lib/checks/carry"
 import { recordAudits, type AuditEvent } from "@/lib/audit"
 import { extractText, isRichTextDoc } from "@/lib/rich-text/doc"
 import { rulesFor, runRules, type Finding, type ProductTerms, type Rule, type Scope } from "@/lib/rules/engine"
@@ -65,16 +66,22 @@ const context = (r: LoadedRule): RuleContext => ({
   citation: r.citation,
 })
 
-/** Claude's step: rewrites the rule findings for this ad and adds its own. Never throws. */
+/**
+ * Claude's step: rewrites the rule findings for this ad and adds its own. On a new version it
+ * also says which of the previous version's AI and reviewer flags are still there (or, if
+ * Claude doesn't finish, their words decide). Never throws.
+ */
 async function claudeStep(
   text: string,
   scope: Scope,
   terms: ProductTerms | null,
   rules: LoadedRule[],
   findings: Finding[],
-): Promise<{ findings: CheckFinding[]; ai: AiResult }> {
+  previous: PreviousFlag[] = [],
+): Promise<{ findings: CheckFinding[]; previous: (Place | "gone")[]; ai: AiResult }> {
   const byId = new Map(rules.map((r) => [r.id, r]))
   const keep = findings.map((f): CheckFinding => ({ ...f, source: "rule" }))
+  const fallback = matchByQuote(previous, text)
   let input: ReviewInput
   try {
     input = {
@@ -84,13 +91,89 @@ async function claudeStep(
       findings,
       findingRules: new Map(findings.flatMap((f) => (byId.has(f.ruleId) ? [[f.ruleId, context(byId.get(f.ruleId)!)]] : []))),
       aiRules: aiRulesFor(rules, scope).map(context),
+      previousFlags: previous.map((f) => ({
+        ruleId: f.ruleId,
+        title: byId.get(f.ruleId)?.title ?? f.ruleId,
+        quote: f.quote,
+        explanation: f.explanation,
+      })),
       regulations: await loadRegulations(),
     }
   } catch (e) {
-    return { findings: keep, ai: { ok: false, error: `couldn't load the regulations: ${String(e)}`, attempts: 0 } }
+    const error = `couldn't load the regulations: ${String(e)}`
+    return { findings: keep, previous: fallback, ai: { ok: false, error, attempts: 0 } }
   }
   const ai = await reviewWithClaude(input)
-  return { findings: ai.ok ? applyReview(input, ai.output) : keep, ai }
+  if (!ai.ok) return { findings: keep, previous: fallback, ai }
+  const carried = previousFromReview(input, ai.output)
+  // A problem Claude says is still there isn't reported twice.
+  const fresh = applyReview(input, ai.output).filter(
+    (f) =>
+      f.source === "rule" ||
+      !previous.some((p, i) => p.ruleId === f.ruleId && carried[i] !== "gone" && samePlace(carried[i] as Place, f)),
+  )
+  return { findings: fresh, previous: carried, ai }
+}
+
+/** The version before this one and its flags that are still in play (not outdated). */
+async function loadPreviousFlags(admin: Admin, submissionId: string, versionId: string): Promise<PreviousFlag[]> {
+  const { data: versions } = await admin
+    .from("submission_versions")
+    .select("id, version_number")
+    .eq("submission_id", submissionId)
+    .order("version_number", { ascending: false })
+  const at = (versions ?? []).findIndex((v) => v.id === versionId)
+  const before = at >= 0 ? versions![at + 1] : undefined
+  if (!before) return []
+
+  const { data, error } = await admin
+    .from("flags")
+    .select("id, rule_id, source, status, explanation, occurrences:flag_occurrences!inner(quoted_text, version_id)")
+    .eq("submission_id", submissionId)
+    .neq("status", "outdated")
+    .eq("occurrences.version_id", before.id)
+  if (error) throw new Error(`couldn't load the previous flags: ${error.message}`)
+  return (data ?? []).map((f) => ({
+    id: f.id,
+    ruleId: f.rule_id,
+    source: f.source,
+    status: f.status as PreviousFlag["status"],
+    quote: f.occurrences[0]?.quoted_text ?? null,
+    explanation: f.explanation,
+  }))
+}
+
+/** Puts carried flags on the new version and outdates the ones that are gone. */
+async function carryForward(
+  admin: Admin,
+  versionId: string,
+  carried: { flag: PreviousFlag; place: Place }[],
+  gone: PreviousFlag[],
+) {
+  if (carried.length > 0) {
+    const { error } = await admin.from("flag_occurrences").insert(
+      carried.map(({ flag, place }) => ({
+        flag_id: flag.id,
+        version_id: versionId,
+        quoted_text: place.quote,
+        location: place.start === null ? null : { type: "text", field: "body", start: place.start, end: place.end },
+        match_kind: "carried" as const,
+      })),
+    )
+    if (error) throw new Error(`couldn't carry flags forward: ${error.message}`)
+  }
+  const outdated = toOutdate(gone)
+  if (outdated.length > 0) {
+    const { error } = await admin
+      .from("flags")
+      .update({ status: "outdated" })
+      .in(
+        "id",
+        outdated.map((f) => f.id),
+      )
+    if (error) throw new Error(`couldn't mark flags outdated: ${error.message}`)
+  }
+  return outdated
 }
 
 const aiColumns = (ai: AiResult) => ({
@@ -217,7 +300,21 @@ export async function checkVersion(submissionId: string, versionId: string) {
     if (runError || !run) throw new Error(`couldn't start check: ${runError?.message}`)
     runId = run.id
 
-    const { findings, ai } = await claudeStep(text, scope, terms, rules, runRules(text, rules, scope, terms))
+    // Carry-forward: rule flags match on rule and words; Claude judges the AI and reviewer flags.
+    const previous = await loadPreviousFlags(admin, submissionId, versionId)
+    const byRules = matchRuleFlags(
+      previous.filter((f) => f.source === "rule"),
+      runRules(text, rules, scope, terms),
+    )
+    const others = previous.filter((f) => f.source !== "rule")
+    const { findings, previous: decided, ai } = await claudeStep(text, scope, terms, rules, byRules.remaining, others)
+
+    const carried = [
+      ...byRules.carried.map(({ flag, finding }) => ({ flag, place: finding as Place })),
+      ...others.flatMap((flag, i) => (decided[i] === "gone" ? [] : [{ flag, place: decided[i] as Place }])),
+    ]
+    const gone = [...byRules.gone, ...others.filter((_, i) => decided[i] === "gone")]
+    const outdated = await carryForward(admin, versionId, carried, gone)
     const flags = await saveFlags(admin, submissionId, versionId, findings)
 
     await admin
@@ -235,6 +332,8 @@ export async function checkVersion(submissionId: string, versionId: string) {
         metadata: {
           check_run_id: runId,
           flags: flags.length,
+          carried: carried.length,
+          outdated: outdated.length,
           ai: ai.ok ? "done" : "failed",
           model: ai.ok ? ai.model : AI_MODEL,
           prompt_version: PROMPT_VERSION,
@@ -242,6 +341,13 @@ export async function checkVersion(submissionId: string, versionId: string) {
       },
       ...aiEvents(ai, base, runId),
       ...flagEvents(flags, base),
+      ...outdated.map((f) => ({
+        action: "flag.outdated" as const,
+        actorId: null,
+        ...base,
+        flagId: f.id,
+        metadata: { rule_id: f.ruleId, was: f.status },
+      })),
     ])
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
@@ -332,11 +438,24 @@ export async function retryAiCheck(submissionId: string, versionId: string, acto
             : null,
         ),
       )
+      // Skip problems already flagged here (carried AI flags, or ones a reviewer added).
+      const { data: others } = await admin
+        .from("flags")
+        .select("rule_id, occurrences:flag_occurrences!inner(location, version_id)")
+        .eq("submission_id", submissionId)
+        .neq("source", "rule")
+        .eq("occurrences.version_id", versionId)
+      const taken = (others ?? []).map((f) => {
+        const at = f.occurrences[0]?.location as { start?: number; end?: number } | null
+        return { ruleId: f.rule_id, start: at?.start ?? null, end: at?.end ?? null, quote: null }
+      })
       created = await saveFlags(
         admin,
         submissionId,
         versionId,
-        step.findings.filter((f) => f.source === "ai"),
+        step.findings.filter(
+          (f) => f.source === "ai" && !taken.some((t) => t.ruleId === f.ruleId && samePlace(t, f)),
+        ),
       )
     }
   } catch (error) {

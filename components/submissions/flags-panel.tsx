@@ -2,6 +2,7 @@
 
 import {
   CheckIcon,
+  ChevronRightIcon,
   CircleCheckIcon,
   MessageSquareIcon,
   PenLineIcon,
@@ -20,6 +21,7 @@ import { Textarea } from "@/components/ui/textarea"
 import type { FlagView } from "@/lib/checks/flag-view"
 import { formatExact, formatWhen } from "@/lib/format"
 import { isClosed, reviewProgress } from "@/lib/review/decision-state"
+import type { VersionFlag } from "@/lib/review/flag-history"
 import { COMMENT_MAX } from "@/lib/review/validate"
 
 import { FlagStatusBadge } from "./flag-status-badge"
@@ -59,8 +61,10 @@ export function FlagsPanel({
   banner,
   footer,
   activity,
+  gone = [],
+  readOnly = false,
 }: {
-  flags: FlagView[]
+  flags: VersionFlag[]
   selectedId: string | null
   onSelect: (id: string | null) => void
   title?: string
@@ -81,9 +85,15 @@ export function FlagsPanel({
   footer?: ReactNode
   /** Adds an Activity tab with this content. */
   activity?: ReactNode
+  /** Flags this version fixed: no longer in it, though they were in the version before. */
+  gone?: VersionFlag[]
+  /** Threads can be read but not replied to, e.g. on an earlier version. */
+  readOnly?: boolean
 }) {
   const [tab, setTab] = useState<"flags" | "activity">("flags")
   const [showClosed, setShowClosed] = useState(false)
+  const [showGone, setShowGone] = useState(false)
+  const goneOpen = showGone || gone.some((f) => f.id === selectedId)
   const progress = reviewProgress(flags)
   const closedCount = showStatus ? progress.closed : 0
   const visible =
@@ -174,13 +184,43 @@ export function FlagsPanel({
                       onSelect={() => onSelect(flag.id === selectedId ? null : flag.id)}
                       showStatus={showStatus}
                       actions={actions}
-                      onReply={onReply}
+                      threads={Boolean(onReply)}
+                      onReply={readOnly ? undefined : onReply}
                       replyHint={replyHint}
                     />
                   </li>
                 ))}
               </ol>
             )}
+            {gone.length > 0 ? (
+              <section className="mt-3">
+                <button
+                  type="button"
+                  aria-expanded={goneOpen}
+                  onClick={() => setShowGone(!goneOpen)}
+                  className="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-xs text-muted-foreground hover:text-foreground"
+                >
+                  <ChevronRightIcon className={cn("size-3.5 transition-transform", goneOpen && "rotate-90")} aria-hidden />
+                  Fixed in this version ({gone.length})
+                </button>
+                {goneOpen ? (
+                  <ol className="mt-1 flex flex-col gap-2">
+                    {gone.map((flag) => (
+                      <li key={flag.id}>
+                        <FlagCard
+                          flag={flag}
+                          selected={flag.id === selectedId}
+                          onSelect={() => onSelect(flag.id === selectedId ? null : flag.id)}
+                          showStatus
+                          gone
+                          threads={Boolean(onReply)}
+                        />
+                      </li>
+                    ))}
+                  </ol>
+                ) : null}
+              </section>
+            ) : null}
             {footer ? <div className="mt-3 text-center text-xs text-muted-foreground">{footer}</div> : null}
           </div>
         </>
@@ -211,19 +251,27 @@ function FlagCard({
   selected,
   onSelect,
   showStatus,
+  gone = false,
   actions,
+  threads,
   onReply,
   replyHint,
 }: {
-  flag: FlagView
+  flag: VersionFlag
   selected: boolean
   onSelect: () => void
   showStatus: boolean
+  /** Fixed in this version: no number (its words aren't here) and no status badge. */
+  gone?: boolean
   actions?: FlagActions
+  /** Show the conversation when selected. */
+  threads: boolean
+  /** The reply box; leave out to only read the thread. */
   onReply?: (flagId: string, body: string) => Promise<Result>
   replyHint?: string
 }) {
   const closed = showStatus && isClosed(flag.status)
+  const tag = gone ? <CheckIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden /> : null
 
   // Closed flags collapse to one quiet line until selected.
   if (closed && !selected) {
@@ -233,15 +281,16 @@ function FlagCard({
         onClick={onSelect}
         className="flex w-full items-center gap-2 rounded-lg border border-transparent bg-background px-3 py-2 text-left hover:border-border"
       >
-        <NumberTag flag={flag} selected={false} muted />
+        {tag ?? <NumberTag flag={flag} selected={false} muted />}
         <span className="min-w-0 flex-1 truncate text-muted-foreground">{flag.title}</span>
-        <FlagStatusBadge status={flag.status} />
+        {gone ? null : <FlagStatusBadge status={flag.status} />}
       </button>
     )
   }
 
   const canDecide = Boolean(actions) && flag.status === "open"
   const canReopen = Boolean(actions) && (flag.status === "confirmed" || flag.status === "dismissed")
+  const showComments = threads && (Boolean(onReply) || flag.comments.length > 0)
 
   return (
     <article
@@ -255,9 +304,9 @@ function FlagCard({
         className="flex w-full flex-col gap-1.5 rounded-lg p-4 pb-3 text-left"
       >
         <span className="flex items-start gap-2">
-          <NumberTag flag={flag} selected={selected} />
+          {tag ?? <NumberTag flag={flag} selected={selected} />}
           <span className="min-w-0 flex-1 text-[14px] leading-5 font-semibold">{flag.title}</span>
-          {showStatus ? <FlagStatusBadge status={flag.status} /> : null}
+          {showStatus && !gone ? <FlagStatusBadge status={flag.status} /> : null}
         </span>
         <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 pl-6 text-xs text-muted-foreground">
           <SeverityBadge severity={flag.severity} plain />
@@ -272,6 +321,12 @@ function FlagCard({
               </span>
             </>
           ) : null}
+          {flag.firstFound ? (
+            <>
+              <span aria-hidden>·</span>
+              <span>First found in version {flag.firstFound}</span>
+            </>
+          ) : null}
         </span>
         {flag.quote ? (
           <span className="ml-6 line-clamp-2 border-l-2 pl-2 text-[13px] leading-[18px] text-muted-foreground italic">
@@ -280,6 +335,7 @@ function FlagCard({
         ) : flag.source === "rule" ? (
           <span className="ml-6 text-xs text-muted-foreground">Missing from the copy</span>
         ) : null}
+        {gone ? <span className="pl-6 text-xs text-muted-foreground">No longer in this version</span> : null}
         <span className={cn("pl-6 text-[14px] leading-5 whitespace-pre-wrap", !selected && "line-clamp-2")}>
           {flag.explanation}
         </span>
@@ -307,7 +363,7 @@ function FlagCard({
         </div>
       ) : null}
 
-      {canDecide || canReopen || onReply ? (
+      {canDecide || canReopen || showComments ? (
         <div className="flex items-center gap-1 px-4 pb-3 pl-10">
           {canDecide && actions ? (
             <>
@@ -331,7 +387,7 @@ function FlagCard({
               Reopen
             </Button>
           ) : null}
-          {onReply ? (
+          {showComments ? (
             <button
               type="button"
               onClick={selected ? undefined : onSelect}
@@ -349,7 +405,7 @@ function FlagCard({
         </div>
       ) : null}
 
-      {selected && onReply ? <Thread flag={flag} onReply={onReply} hint={replyHint} /> : null}
+      {selected && showComments ? <Thread flag={flag} onReply={onReply} hint={replyHint} /> : null}
     </article>
   )
 }
@@ -374,14 +430,15 @@ function Thread({
   hint,
 }: {
   flag: FlagView
-  onReply: (flagId: string, body: string) => Promise<Result>
+  /** Leave out to only read the thread. */
+  onReply?: (flagId: string, body: string) => Promise<Result>
   hint?: string
 }) {
   const [body, setBody] = useState("")
   const [pending, startTransition] = useTransition()
 
   function send() {
-    if (!body.trim() || pending) return
+    if (!body.trim() || pending || !onReply) return
     startTransition(async () => {
       const result = await onReply(flag.id, body)
       if (result.ok) setBody("")
@@ -405,36 +462,38 @@ function Thread({
           </div>
         </div>
       ))}
-      <form
-        className="flex flex-col gap-2"
-        onSubmit={(e) => {
-          e.preventDefault()
-          send()
-        }}
-      >
-        <Textarea
-          value={body}
-          onChange={(e) => setBody(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-              e.preventDefault()
-              send()
-            }
+      {onReply ? (
+        <form
+          className="flex flex-col gap-2"
+          onSubmit={(e) => {
+            e.preventDefault()
+            send()
           }}
-          placeholder={hint ?? "Reply…"}
-          aria-label={`Reply on flag ${flag.number}`}
-          maxLength={COMMENT_MAX}
-          rows={body ? 3 : 1}
-          className="min-h-8 resize-none bg-muted/60 text-[14px] leading-5"
-        />
-        {body.trim() ? (
-          <div className="flex justify-end">
-            <Button size="sm" type="submit" variant="secondary" disabled={pending}>
-              {pending ? "Sending…" : "Reply"}
-            </Button>
-          </div>
-        ) : null}
-      </form>
+        >
+          <Textarea
+            value={body}
+            onChange={(e) => setBody(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+                e.preventDefault()
+                send()
+              }
+            }}
+            placeholder={hint ?? "Reply…"}
+            aria-label={`Reply on flag ${flag.number}`}
+            maxLength={COMMENT_MAX}
+            rows={body ? 3 : 1}
+            className="min-h-8 resize-none bg-muted/60 text-[14px] leading-5"
+          />
+          {body.trim() ? (
+            <div className="flex justify-end">
+              <Button size="sm" type="submit" variant="secondary" disabled={pending}>
+                {pending ? "Sending…" : "Reply"}
+              </Button>
+            </div>
+          ) : null}
+        </form>
+      ) : null}
     </div>
   )
 }
