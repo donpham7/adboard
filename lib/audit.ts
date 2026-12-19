@@ -21,15 +21,22 @@ export type AuditAction =
   | "review.changes_requested"
   | "review.approved"
   | "review.rejected"
+  | "rule.created"
+  | "rule.updated"
+  | "product_terms.updated"
 
 type AuditEvent = {
   action: AuditAction
   /** Null for the system (e.g. the rule engine). */
   actorId: string | null
-  workspaceId: string
+  /** Null for changes that belong to no workspace (rules, product terms). */
+  workspaceId: string | null
   submissionId?: string
   versionId?: string
   flagId?: string
+  /** For edits: the changed fields before and after. */
+  before?: Json
+  after?: Json
   metadata?: Json
 }
 
@@ -57,6 +64,8 @@ export async function recordAudits(events: AuditEvent[]) {
         submission_id: event.submissionId ?? null,
         version_id: event.versionId ?? null,
         flag_id: event.flagId ?? null,
+        before: event.before ?? null,
+        after: event.after ?? null,
         metadata: event.metadata ?? null,
       })),
     )

@@ -38,6 +38,11 @@ export function canManagePeople(role: Role) {
   return role === "compliance_manager" || role === "affiliate_manager"
 }
 
+/** The Rules and Product terms tabs in /settings. */
+export function canManageRules(role: Role) {
+  return role === "compliance_manager"
+}
+
 export function canSeeDashboard(role: Role) {
   return role === "compliance_manager"
 }

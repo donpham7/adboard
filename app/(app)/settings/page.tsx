@@ -5,10 +5,12 @@ import { Suspense } from "react"
 import { PageHeader } from "@/components/common/page-header"
 import { PageSkeleton } from "@/components/common/page-skeleton"
 import { PersonAvatar } from "@/components/common/person-avatar"
+import { Button } from "@/components/ui/button"
 import {
   ROLE_LABEL,
   addableToPartnerWorkspace,
   canManagePeople,
+  canManageRules,
   invitableRoles,
   type Role,
 } from "@/lib/auth/roles"
@@ -17,12 +19,16 @@ import { createClient } from "@/lib/supabase/server"
 import { cn } from "cn"
 
 import { InviteDialog } from "./invite-dialog"
+import { RuleDialog } from "./rules/rule-dialog"
+import { RulesTab } from "./rules/rules-tab"
+import { ProductTermsTab } from "./terms/product-terms-tab"
 import { PendingInviteActions } from "./pending-invite-actions"
 import { AddPersonDialog, NewWorkspaceDialog } from "./workspace-dialogs"
 
 export const metadata: Metadata = { title: "Settings" }
 
-type Tab = "people" | "workspaces"
+type Tab = "people" | "workspaces" | "rules" | "terms"
+const TABS: Tab[] = ["people", "workspaces", "rules", "terms"]
 
 const dateFormat = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" })
 
@@ -221,7 +227,10 @@ async function WorkspacesTab({ user }: { user: CurrentUser }) {
 
 async function Settings({ searchParams }: { searchParams: PageProps<"/settings">["searchParams"] }) {
   const user = await requireRole(canManagePeople)
-  const tab: Tab = (await searchParams).tab === "workspaces" ? "workspaces" : "people"
+  const rulesAllowed = canManageRules(user.role)
+  const asked = (await searchParams).tab
+  let tab: Tab = TABS.find((t) => t === asked) ?? "people"
+  if (!rulesAllowed && (tab === "rules" || tab === "terms")) tab = "people"
 
   let action: React.ReactNode
   if (tab === "people") {
@@ -232,8 +241,10 @@ async function Settings({ searchParams }: { searchParams: PageProps<"/settings">
       .eq("kind", "affiliate")
       .order("name")
     action = <InviteDialog roles={invitableRoles(user.role)} partnerWorkspaces={partners ?? []} />
-  } else {
+  } else if (tab === "workspaces") {
     action = <NewWorkspaceDialog />
+  } else if (tab === "rules") {
+    action = <RuleDialog trigger={<Button>Add rule</Button>} />
   }
 
   return (
@@ -246,9 +257,27 @@ async function Settings({ searchParams }: { searchParams: PageProps<"/settings">
         <TabLink tab="workspaces" current={tab}>
           Workspaces
         </TabLink>
+        {rulesAllowed ? (
+          <>
+            <TabLink tab="rules" current={tab}>
+              Rules
+            </TabLink>
+            <TabLink tab="terms" current={tab}>
+              Product terms
+            </TabLink>
+          </>
+        ) : null}
       </nav>
       <div className="px-8 py-6">
-        {tab === "people" ? <PeopleTab user={user} /> : <WorkspacesTab user={user} />}
+        {tab === "people" ? (
+          <PeopleTab user={user} />
+        ) : tab === "workspaces" ? (
+          <WorkspacesTab user={user} />
+        ) : tab === "rules" ? (
+          <RulesTab />
+        ) : (
+          <ProductTermsTab />
+        )}
       </div>
     </>
   )
