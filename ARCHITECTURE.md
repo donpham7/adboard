@@ -125,11 +125,12 @@ Submission content
 - **Rule kinds:**
   - **Banned phrase** — e.g. "guaranteed approval"; limited to a product, e.g. "pre-approved" on mortgage prequalification
   - **Required phrase** — e.g. NMLS ID, unsubscribe link, paid-relationship disclosure
-  - **Trigger + companion within N words** — e.g. a payment amount requires "APR" nearby
+  - **Trigger + companion within N words** — e.g. a payment amount requires "APR" nearby. Starter rules only; these become AI rules, since the law asks for "clear and conspicuous", not a word count.
   - **Product terms** — numbers in the ad must fall within ClearPath's actual terms
   - **AI** — used only by the Claude step; gives Claude's findings a rule with a title, regulation and severity
   - **Manual** — used only when a reviewer adds a flag; "Something else" covers problems no rule describes yet
 - **Scoping:** each rule applies only to matching **product**, **channel**, **content type**, and **workspace kind** (affiliate vs. internal).
+- **Who changes rules:** compliance managers, in Settings → Rules. New rules are "Words not allowed" or "Words required"; the other kinds are fixed. Problems reviewers keep flagging as "Something else" are suggested as new rules.
 - **Text normalization** before matching: case, whitespace, punctuation, and common variants (e.g. "$199/mo" ≈ "$199 per month").
 - **Product terms:** ClearPath's actual product terms (APR ranges, amounts, repayment terms, fees, card intro/ongoing APRs, annual fee) live in `product_terms`, one row per product. Rules and AI use them to catch ads stating terms ClearPath doesn't actually offer (Reg Z).
 

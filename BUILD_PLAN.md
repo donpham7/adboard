@@ -39,8 +39,8 @@ Settings stays deliberately minimal; it isn't the focus.
 | 3 | **Submit (rich text only)** | New-submission modal, Tiptap draft editor with autosave, Submit → v1 → In Review | ✅ Done |
 | 4 | **Rule engine + check pipeline** | `rules` + `product_terms` tables with a starter set (migration), rule engine, rules snapshot on each check, flags panel with highlights, risk score refreshed | ✅ Done |
 | 5 | **Review** | Queue views, claim / assign, confirm / dismiss / add flag, comment threads, request changes / approve / reject, activity history | ✅ Done |
-| 6 | **Rules tab** | Compliance managers add, edit, and switch off rules and edit product terms in `/settings`; changes audited. **Suggested rules:** the Rules tab lists repeated "Something else" flags so a manager can turn one into a rule. | |
-| 7 | **Claude in the pipeline** | Claude step between rules and save: a specific fix for each rule finding, plus findings for the AI rules; retries, "AI check didn't finish" with Try again; `check_runs` loses `stage` and gains `ai_status` (migration) | |
+| 6 | **Rules tab** | Compliance managers add, edit, and switch off rules and edit product terms in `/settings`; changes audited. **Suggested rules:** the Rules tab lists repeated "Something else" flags so a manager can turn one into a rule. | ✅ Done |
+| 7 | **Claude in the pipeline** | Claude step between rules and save: a specific fix for each rule finding, plus findings for the AI rules; retries, "AI check didn't finish" with Try again; `check_runs` loses `stage` and gains `ai_status` (migration). The three "needs wording nearby" starter rules become AI rules written in plain words, and compliance managers can add their own AI rules in the Rules tab. | |
 | 8 | **Revise** | Version dropdown, Compare diff, carry-forward, outdated flags, back to the same reviewer | |
 | 9 | **Other content types** | URL (page fetcher), email (HTML / `.eml`), PDF, image | |
 | 10 | **Folders + ⌘K** | Folder tree, drag and drop, inline rename, command palette | |

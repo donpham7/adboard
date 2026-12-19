@@ -247,18 +247,19 @@ The rule catalog. Compliance managers add and edit rules in the app; the rule en
 | `content_types` | `content_type[]` | empty = all |
 | `workspace_kinds` | `workspace_kind[]` | empty = all |
 | `active` | boolean | default true |
+| `source_flag_ids` | `uuid[]` | the "Something else" flags this rule was made from (suggested rules); empty otherwise |
 | `updated_by` | uuid FK → `profiles` | |
 | `created_at`, `updated_at` | timestamptz | |
 
 **Kinds**
 - `banned_phrase`: these words must not appear (e.g. "guaranteed approval"). Limited to a product, it covers product-specific wording such as "pre-approved" on mortgage prequalification.
 - `required_phrase`: these words must appear (e.g. NMLS ID on mortgage ads).
-- `trigger_companion`: when a trigger appears, a companion must appear within N words (e.g. a rate or payment needs "APR" nearby).
+- `trigger_companion`: when a trigger appears, a companion must appear within N words (e.g. a rate or payment needs "APR" nearby). Only the starter rules use it; it can't be chosen for new rules, and AI rules replace these in step 7.
 - `product_terms`: numbers in the ad must fall within `product_terms` (e.g. no rate below the lowest APR offered).
 - `ai`: never matched by code; a category the AI reports under, so AI flags point at a real rule.
 - `manual`: never matched by code or AI; reviewers pick it when adding a flag. The starter rule `REVIEWER_OTHER` ("Something else") is `manual`, and a flag under it needs the reviewer's explanation. Repeated "Something else" flags are where new rules come from (step 6).
 
-Rules are never deleted, only switched off, so old flags keep their rule. A rule's `id` and `kind` never change. Everyone signed in can read rules; only compliance managers can add or edit them.
+Rules are never deleted, only switched off, so old flags keep their rule. A rule's `id` and `kind` never change (the database refuses it). In the app, compliance managers create `banned_phrase` and `required_phrase` rules; rules of other kinds can be renamed, reworded, rescoped, or switched off, but not rebuilt. Everyone signed in can read rules; only compliance managers can add or edit them.
 
 ### `product_terms`
 ClearPath's actual terms, one row per product. Edited by compliance managers.

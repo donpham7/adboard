@@ -168,7 +168,10 @@ Per affiliate workspace:
 ### W12. Rule library
 **Who:** Compliance Manager
 
-- In the database. Add, edit, and switch off rules, and edit ClearPath's product terms; every change is audited.
+- In **Settings → Rules**. Add a rule as **Words not allowed** or **Words required**; edit its name, explanation, suggested wording, regulation, severity, and where it applies; switch it off (rules are never deleted).
+- **Suggested rules:** problems reviewers flagged as "Something else" in the last 90 days, grouped by the flagged words, with how often and by how many reviewers. **Make a rule** fills in the form from the words and the reviewer's note; once used, the suggestion disappears.
+- In **Settings → Product terms**, edit what ClearPath offers: APR ranges, loan amounts, repayment terms, fees, the card's intro offer and annual fee, and the mortgage NMLS ID.
+- Every change is audited, with before and after.
 - Testing rules against sample text comes later.
 
 ### W9. Drift monitoring — built last
