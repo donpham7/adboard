@@ -48,7 +48,9 @@ export function numberFlags<T extends { start: number | null }>(flags: T[]): (T 
 }
 
 /** Turns draft-check findings into panel flags using each rule's title and severity. */
-export function findingsToFlags(findings: Finding[], rules: Map<string, RuleInfo>): FlagView[] {
+export function findingsToFlags(
+  findings: (Finding & { source?: "rule" | "ai" })[],
+  rules: Map<string, RuleInfo>): FlagView[] {
   return numberFlags(
     findings.flatMap((f, i) => {
       const rule = rules.get(f.ruleId)
@@ -63,7 +65,7 @@ export function findingsToFlags(findings: Finding[], rules: Map<string, RuleInfo
           citation: rule.citation,
           explanation: f.explanation,
           suggestedFix: f.suggestedFix,
-          source: "rule" as const,
+          source: f.source ?? "rule",
           quote: f.quote,
           start: f.start,
           end: f.end,

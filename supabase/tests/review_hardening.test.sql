@@ -27,9 +27,9 @@ insert into public.submission_versions (id, submission_id, version_number, creat
   ('dddddddd-0000-4000-a000-000000000001', 'cccccccc-0000-4000-a000-000000000001', 1, 'aaaaaaaa-0000-4000-a000-000000000005');
 update public.submissions set status = 'in_review', current_version_id = 'dddddddd-0000-4000-a000-000000000001'
   where id = 'cccccccc-0000-4000-a000-000000000001';
-insert into public.check_runs (id, submission_id, version_id, scope, stage, status) values
+insert into public.check_runs (id, submission_id, version_id, scope, status, ai_status) values
   ('99999999-0000-4000-a000-000000000001', 'cccccccc-0000-4000-a000-000000000001',
-   'dddddddd-0000-4000-a000-000000000001', 'version', 'ai', 'running');
+   'dddddddd-0000-4000-a000-000000000001', 'version', 'running', 'running');
 insert into public.notifications (id, user_id, type, submission_id) values
   ('88888888-0000-4000-a000-000000000001', 'aaaaaaaa-0000-4000-a000-000000000005', 'assigned',
    'cccccccc-0000-4000-a000-000000000001');
@@ -53,8 +53,8 @@ select throws_ok(
   'submitters cannot write extracted text onto a version'
 );
 select throws_ok(
-  $$insert into public.check_runs (submission_id, version_id, scope, stage, status)
-    values ('cccccccc-0000-4000-a000-000000000001', 'dddddddd-0000-4000-a000-000000000001', 'version', 'rules', 'done')$$,
+  $$insert into public.check_runs (submission_id, version_id, scope, status)
+    values ('cccccccc-0000-4000-a000-000000000001', 'dddddddd-0000-4000-a000-000000000001', 'version', 'done')$$,
   '42501', null,
   'users cannot create check runs'
 );

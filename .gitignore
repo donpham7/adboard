@@ -45,3 +45,6 @@ next-env.d.ts
 
 # Local Claude Code settings and worktrees
 .claude/
+
+# Screenshots and recordings that prove features work (kept local)
+.proof/

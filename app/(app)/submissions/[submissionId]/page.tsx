@@ -26,9 +26,13 @@ import { isUuid } from "@/lib/submissions/validate"
 import { createClient } from "@/lib/supabase/server"
 import { cn } from "cn"
 
+import { AiNotFinished } from "./ai-not-finished"
 import { AssigneeMenu } from "./assignee-menu"
 import { DraftEditor } from "./draft-editor"
 import { VersionView, type ReviewSetup } from "./version-view"
+
+// Sending, checking a draft and "Try again" wait for Claude, with up to 3 attempts.
+export const maxDuration = 300
 
 export const metadata: Metadata = { title: "Submission" }
 
@@ -60,7 +64,7 @@ async function loadFlags(supabase: Supabase, submissionId: string, versionId: st
       .eq("submission_id", submissionId),
     supabase
       .from("check_runs")
-      .select("status")
+      .select("status, ai_status")
       .eq("version_id", versionId)
       .order("created_at", { ascending: false })
       .limit(1)
@@ -96,7 +100,7 @@ async function loadFlags(supabase: Supabase, submissionId: string, versionId: st
       ]
     }),
   )
-  return { flags, checkStatus: run?.status ?? null }
+  return { flags, checkStatus: run?.status ?? null, aiStatus: run?.ai_status ?? null }
 }
 
 /** What a compliance reviewer needs to act: rules for Add flag, colleagues, what's next. */
@@ -233,7 +237,7 @@ async function Submission({
   }
 
   const reviewing = staffView && status === "in_review"
-  const [{ flags, checkStatus }, review] = await Promise.all([
+  const [{ flags, checkStatus, aiStatus }, review] = await Promise.all([
     loadFlags(supabase, submission.id, current.id),
     reviewing ? loadReview(supabase, submission.id, user.id) : null,
   ])
@@ -283,10 +287,24 @@ async function Submission({
               ? "Reply…"
               : "Reply to the reviewer…"
         }
-        panelStatus={checkStatus === "failed" ? "The automatic check didn’t finish. Review the copy yourself." : null}
+        panelStatus={
+          checkStatus === "failed" ? (
+            "The automatic check didn’t finish. Review the copy yourself."
+          ) : checkStatus === "done" && aiStatus === "failed" ? (
+            <AiNotFinished
+              submissionId={submission.id}
+              versionId={current.id}
+              canRetry={status === "in_review"}
+            />
+          ) : null
+        }
         empty={
           checkStatus === "done" ? (
-            <NoFlags>The rules found no issues in this version.</NoFlags>
+            <NoFlags>
+              {aiStatus === "failed"
+                ? "The rules found no issues in this version."
+                : "No issues found in this version."}
+            </NoFlags>
           ) : checkRunning ? (
             <NotChecked>Checking for issues…</NotChecked>
           ) : (

@@ -241,7 +241,7 @@ The rule catalog. Compliance managers add and edit rules in the app; the rule en
 | `suggested_fix` | text | the default fix shown on a flag |
 | `severity` | `rule_severity` | not null |
 | `kind` | `rule_kind` | not null |
-| `params` | jsonb | what the kind needs: phrases, companions, how many words count as "nearby" |
+| `params` | jsonb | what the kind needs: phrases for the word kinds, the measure for product terms; `{}` for AI rules |
 | `products` | `product[]` | where it applies; empty = all |
 | `channels` | `channel[]` | empty = all |
 | `content_types` | `content_type[]` | empty = all |
@@ -254,12 +254,12 @@ The rule catalog. Compliance managers add and edit rules in the app; the rule en
 **Kinds**
 - `banned_phrase`: these words must not appear (e.g. "guaranteed approval"). Limited to a product, it covers product-specific wording such as "pre-approved" on mortgage prequalification.
 - `required_phrase`: these words must appear (e.g. NMLS ID on mortgage ads).
-- `trigger_companion`: when a trigger appears, a companion must appear within N words (e.g. a rate or payment needs "APR" nearby). Only the starter rules use it; it can't be chosen for new rules, and AI rules replace these in step 7.
+- `trigger_companion`: no longer used. The three starter rules that used it became AI rules in step 7, since Reg Z asks for "clear and conspicuous", not a word count. The value stays in the enum so old check snapshots still read.
 - `product_terms`: numbers in the ad must fall within `product_terms` (e.g. no rate below the lowest APR offered).
-- `ai`: never matched by code; a category the AI reports under, so AI flags point at a real rule.
+- `ai`: never matched by code. Claude reads the rule's description as what to look for and reports flags under it. Compliance managers can add their own.
 - `manual`: never matched by code or AI; reviewers pick it when adding a flag. The starter rule `REVIEWER_OTHER` ("Something else") is `manual`, and a flag under it needs the reviewer's explanation. Repeated "Something else" flags are where new rules come from (step 6).
 
-Rules are never deleted, only switched off, so old flags keep their rule. A rule's `id` and `kind` never change (the database refuses it). In the app, compliance managers create `banned_phrase` and `required_phrase` rules; rules of other kinds can be renamed, reworded, rescoped, or switched off, but not rebuilt. Everyone signed in can read rules; only compliance managers can add or edit them.
+Rules are never deleted, only switched off, so old flags keep their rule. A rule's `id` and `kind` never change in the app (the database refuses it; the step 7 migration converted the three "nearby" rules once). In the app, compliance managers create `banned_phrase`, `required_phrase` and `ai` rules; rules of other kinds can be renamed, reworded, rescoped, or switched off, but not rebuilt. Everyone signed in can read rules; only compliance managers can add or edit them.
 
 ### `product_terms`
 ClearPath's actual terms, one row per product. Edited by compliance managers.
@@ -293,6 +293,7 @@ ClearPath's actual terms, one row per product. Edited by compliance managers.
 - One run per check: rules and Claude together. Flags are saved when the run ends.
 - The UI shows "Checking…" while a run is `running`.
 - **Version checks** write real `flags` and `flag_occurrences`; **draft checks** only fill `draft_result`.
+- A draft keeps one check run (unique per submission), overwritten on each "Check for issues".
 
 ### `flags`
 One issue and its discussion thread. A flag persists across versions.

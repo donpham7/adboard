@@ -67,13 +67,47 @@ describe("checking the form", () => {
     expect(parsed.errors.description).toBeDefined()
   })
 
-  it("only lets people create 'words not allowed' and 'words required' rules", () => {
+  it("only lets people create word rules and AI rules", () => {
     expect(parseRuleDraft({ ...valid, kind: "required_phrase" }).ok).toBe(true)
-    for (const kind of ["trigger_companion", "ai", "manual", "product_terms"]) {
+    expect(parseRuleDraft({ ...valid, kind: "ai" }).ok).toBe(true)
+    for (const kind of ["trigger_companion", "manual", "product_terms"]) {
       const parsed = parseRuleDraft({ ...valid, kind })
       expect(parsed.ok).toBe(false)
       if (!parsed.ok) expect(parsed.errors.kind).toBe("Choose what the rule checks.")
     }
+  })
+
+  it("still needs words for word rules", () => {
+    for (const kind of ["banned_phrase", "required_phrase"]) {
+      const parsed = parseRuleDraft({ ...valid, kind, phrases: [] })
+      expect(parsed.ok).toBe(false)
+      if (!parsed.ok) expect(parsed.errors.phrases).toBe("Add at least one word or phrase.")
+    }
+  })
+
+  it("makes AI rules without words", () => {
+    const parsed = parseRuleDraft({ ...valid, kind: "ai", phrases: [], description: "Says everyone is approved." })
+    expect(parsed.ok).toBe(true)
+    if (!parsed.ok) return
+    expect(parsed.draft.kind).toBe("ai")
+    expect(parsed.draft.description).toBe("Says everyone is approved.")
+    expect(draftParams(parsed.draft)).toEqual({})
+  })
+
+  it("drops any words sent with an AI rule, without checking them", () => {
+    const parsed = parseRuleDraft({ ...valid, kind: "ai", phrases: ["{rate}", "x".repeat(500)] })
+    expect(parsed.ok).toBe(true)
+    if (!parsed.ok) return
+    expect(parsed.draft.phrases).toEqual([])
+    expect(draftParams(parsed.draft)).toEqual({})
+  })
+
+  it("asks what the AI should look for when an AI rule has no description", () => {
+    const parsed = parseRuleDraft({ ...valid, kind: "ai", description: " " })
+    expect(parsed.ok).toBe(false)
+    if (parsed.ok) return
+    expect(parsed.errors.description).toBe("Say what the AI should look for.")
+    expect(parsed.errors.phrases).toBeUndefined()
   })
 
   it("keeps patterns like {rate} out of plain word rules", () => {
@@ -138,6 +172,19 @@ describe("reading rules back", () => {
     expect(draft.kind).toBe("required_phrase")
     const parsed = parseRuleDraft(draft)
     expect(parsed.ok && draftParams(parsed.draft)).toEqual(rule.params)
+  })
+
+  it("loads an AI rule into the form and back unchanged", () => {
+    const rule = row({ kind: "ai", params: {}, description: "Says or hints that everyone is approved." })
+    const draft = ruleToDraft(rule)
+    expect(draft.kind).toBe("ai")
+    expect(draft.phrases).toEqual([])
+    const parsed = parseRuleDraft(draft)
+    expect(parsed.ok).toBe(true)
+    if (!parsed.ok) return
+    expect(parsed.draft.kind).toBe("ai")
+    expect(parsed.draft.description).toBe(rule.description)
+    expect(draftParams(parsed.draft)).toEqual(rule.params)
   })
 
   it("keeps starter 'needs wording nearby' rules editable as fixed rules", () => {

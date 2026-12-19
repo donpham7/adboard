@@ -78,7 +78,12 @@ export function DraftEditor({
   const [empty, setEmpty] = useState(() => isEmptyDoc(initialDoc))
   const [sendOpen, setSendOpen] = useState(false)
   const [deleteOpen, setDeleteOpen] = useState(false)
-  const [check, setCheck] = useState<{ flags: FlagView[]; highlights: Highlight[]; checkedAt: string } | null>(null)
+  const [check, setCheck] = useState<{
+    flags: FlagView[]
+    highlights: Highlight[]
+    checkedAt: string
+    aiFinished: boolean
+  } | null>(null)
   const [checking, setChecking] = useState(false)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   // With changes requested, the panel starts on the reviewer's flags; a check switches it.
@@ -151,6 +156,7 @@ export function DraftEditor({
       flags: result.flags,
       highlights: flagsToHighlights(result.flags, extractText(doc).segments),
       checkedAt: result.checkedAt,
+      aiFinished: result.aiFinished,
     })
   }
 
@@ -261,6 +267,9 @@ export function DraftEditor({
                     ? `Checked at ${formatTime(check.checkedAt)}. Only you see this; compliance checks again when you send it.`
                     : null}
                 </span>
+                {check && !check.aiFinished ? (
+                  <span>The AI check didn’t finish, so only the rules ran. Check again to try it.</span>
+                ) : null}
                 {sentBack?.flags.length ? (
                   <button type="button" className="self-start underline" onClick={() => setPanel("review")}>
                     Show what the reviewer sent back

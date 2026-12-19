@@ -100,12 +100,11 @@ open ──▶ confirmed ──▶ resolved
 ### W4. Automated check (system)
 
 1. **Fixed rules (deterministic):** e.g.
-   - Payment amount or rate stated without an APR disclosure (Reg Z trigger terms)
    - "Guaranteed approval", "no credit check" (UDAAP)
    - "Pre-approved" used for a prequalification product
    - Mortgage content missing NMLS ID / Equal Housing language
    - Rates or terms ClearPath doesn't actually offer (checked against the product terms config)
-2. **Claude review:** writes a specific explanation and fix for each rule finding, and finds judgment problems (misleading claims, missing context, implied guarantees). On v2+, it receives the **previous flags as context** and reports which are still present.
+2. **Claude review:** writes a specific explanation and fix for each rule finding, and finds judgment problems, e.g. a payment or rate without the APR shown clearly, a 0% rate not labeled "intro", misleading claims, missing context, implied guarantees. On v2+, it receives the **previous flags as context** and reports which are still present.
 3. Each finding becomes a **Flag** that references a rule, with its position in the content. All flags are saved together when the check finishes.
 4. The submission's **risk score** (1–10) is recalculated.
 5. If Claude fails, it retries up to 3 times. After that the rule flags are kept with their general wording, and anyone reviewing or writing can try the AI check again.
@@ -168,7 +167,7 @@ Per affiliate workspace:
 ### W12. Rule library
 **Who:** Compliance Manager
 
-- In **Settings → Rules**. Add a rule as **Words not allowed** or **Words required**; edit its name, explanation, suggested wording, regulation, severity, and where it applies; switch it off (rules are never deleted).
+- In **Settings → Rules**. Add a rule as **Words not allowed**, **Words required**, or **AI check** (describe the problem in plain words; Claude looks for it in every ad the rule applies to); edit its name, explanation, suggested wording, regulation, severity, and where it applies; switch it off (rules are never deleted).
 - **Suggested rules:** problems reviewers flagged as "Something else" in the last 90 days, grouped by the flagged words, with how often and by how many reviewers. **Make a rule** fills in the form from the words and the reviewer's note; once used, the suggestion disappears.
 - In **Settings → Product terms**, edit what ClearPath offers: APR ranges, loan amounts, repayment terms, fees, the card's intro offer and annual fee, and the mortgage NMLS ID.
 - Every change is audited, with before and after.

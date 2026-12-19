@@ -26,6 +26,7 @@ import {
   WORKSPACE_KIND_LABEL,
   emptyDraft,
   linesToList,
+  usesWords,
   type EditableKind,
   type RuleDraft,
   type RuleErrors,
@@ -37,6 +38,7 @@ import { createRule, updateRule } from "./rules-actions"
 const KIND_HINT: Record<EditableKind, string> = {
   banned_phrase: "Flags the ad when any of these words appear.",
   required_phrase: "Flags the ad when none of these words appear.",
+  ai: "Describe the problem in plain words. The AI looks for it in every ad this rule applies to.",
 }
 
 /** What the form edits: the draft, with the word list kept as typed until saving. */
@@ -119,7 +121,8 @@ export function RuleDialog({
   const set = <K extends keyof FormState>(key: K, value: FormState[K]) =>
     setForm((f) => ({ ...f, [key]: value }))
   const editing = Boolean(ruleId)
-  const words = !fixedKind
+  const words = !fixedKind && usesWords(form.kind)
+  const ai = !fixedKind && form.kind === "ai"
   const scoped =
     form.products.length + form.channels.length + form.workspaceKinds.length > 0
   const fromSuggestion = form.sourceFlagIds.length > 0
@@ -170,7 +173,7 @@ export function RuleDialog({
             <DialogTitle>{editing ? "Edit rule" : "Add rule"}</DialogTitle>
             <DialogDescription>
               {fromSuggestion
-                ? `Made from ${form.sourceFlagIds.length === 1 ? "a flag" : `${form.sourceFlagIds.length} flags`} reviewers added. Name it and check the words.`
+                ? `Made from ${form.sourceFlagIds.length === 1 ? "a flag" : `${form.sourceFlagIds.length} flags`} reviewers added. ${ai ? "Name it and say what the AI should look for." : "Name it and check the words."}`
                 : editing
                   ? "Changes apply to checks from now on. Flags already found keep their wording."
                   : "New checks use the rule as soon as you add it."}
@@ -193,76 +196,81 @@ export function RuleDialog({
               />
             </Field>
 
-            {words ? (
-              <>
-                {editing ? null : (
-                  <Field
-                    label="What it checks"
-                    htmlFor="rule-kind"
-                    hint={KIND_HINT[form.kind]}
-                    error={errors.kind}
-                  >
-                    <NativeSelect
-                      id="rule-kind"
-                      value={form.kind}
-                      onChange={(e) =>
-                        set("kind", e.target.value as EditableKind)
-                      }
-                    >
-                      {EDITABLE_KINDS.map((k) => (
-                        <option key={k} value={k}>
-                          {KIND_LABEL[k]}
-                        </option>
-                      ))}
-                    </NativeSelect>
-                  </Field>
-                )}
-
-                <Field
-                  label={
-                    form.kind === "banned_phrase"
-                      ? "Words not allowed"
-                      : "Words required"
-                  }
-                  htmlFor="rule-phrases"
-                  hint={
-                    form.kind === "banned_phrase"
-                      ? "One per line."
-                      : "One per line. Any one counts."
-                  }
-                  error={errors.phrases}
+            {fixedKind || editing ? null : (
+              <Field
+                label="What it checks"
+                htmlFor="rule-kind"
+                hint={KIND_HINT[form.kind]}
+                error={errors.kind}
+              >
+                <NativeSelect
+                  id="rule-kind"
+                  value={form.kind}
+                  onChange={(e) => set("kind", e.target.value as EditableKind)}
                 >
-                  <Textarea
-                    id="rule-phrases"
-                    rows={3}
-                    value={form.phrasesText}
-                    onChange={(e) => set("phrasesText", e.target.value)}
-                    placeholder={
-                      form.kind === "banned_phrase"
-                        ? "no credit check\nguaranteed approval"
-                        : "NMLS"
-                    }
-                    aria-invalid={Boolean(errors.phrases)}
-                    aria-describedby={describedBy("rule-phrases", {
-                      error: errors.phrases,
-                      hint: true,
-                    })}
-                  />
-                </Field>
-              </>
+                  {EDITABLE_KINDS.map((k) => (
+                    <option key={k} value={k}>
+                      {KIND_LABEL[k]}
+                    </option>
+                  ))}
+                </NativeSelect>
+              </Field>
+            )}
+
+            {words ? (
+              <Field
+                label={
+                  form.kind === "banned_phrase"
+                    ? "Words not allowed"
+                    : "Words required"
+                }
+                htmlFor="rule-phrases"
+                hint={
+                  form.kind === "banned_phrase"
+                    ? "One per line."
+                    : "One per line. Any one counts."
+                }
+                error={errors.phrases}
+              >
+                <Textarea
+                  id="rule-phrases"
+                  rows={3}
+                  value={form.phrasesText}
+                  onChange={(e) => set("phrasesText", e.target.value)}
+                  placeholder={
+                    form.kind === "banned_phrase"
+                      ? "no credit check\nguaranteed approval"
+                      : "NMLS"
+                  }
+                  aria-invalid={Boolean(errors.phrases)}
+                  aria-describedby={describedBy("rule-phrases", {
+                    error: errors.phrases,
+                    hint: true,
+                  })}
+                />
+              </Field>
             ) : null}
 
             <Field
-              label="Explanation on the flag"
+              label={ai ? "What to look for" : "Explanation on the flag"}
               htmlFor="rule-description"
-              hint="Reviewers and writers see this when the rule flags an ad."
+              hint={
+                ai
+                  ? "The AI reads this to decide what to flag, and writes its own explanation on each flag."
+                  : "Reviewers and writers see this when the rule flags an ad."
+              }
               error={errors.description}
             >
               <Textarea
                 id="rule-description"
-                rows={2}
+                rows={ai ? 3 : 2}
                 value={form.description}
                 onChange={(e) => set("description", e.target.value)}
+                placeholder={
+                  ai
+                    ? "e.g. Says or hints that everyone is approved, whatever their credit."
+                    : undefined
+                }
                 aria-invalid={Boolean(errors.description)}
                 aria-describedby={describedBy("rule-description", {
                   error: errors.description,

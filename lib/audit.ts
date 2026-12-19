@@ -11,6 +11,7 @@ export type AuditAction =
   | "submission.deleted_draft"
   | "check.completed"
   | "check.failed"
+  | "check.retried"
   | "flag.created"
   | "flag.confirmed"
   | "flag.dismissed"
@@ -25,7 +26,7 @@ export type AuditAction =
   | "rule.updated"
   | "product_terms.updated"
 
-type AuditEvent = {
+export type AuditEvent = {
   action: AuditAction
   /** Null for the system (e.g. the rule engine). */
   actorId: string | null

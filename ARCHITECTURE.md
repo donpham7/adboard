@@ -125,17 +125,17 @@ Submission content
 - **Rule kinds:**
   - **Banned phrase** — e.g. "guaranteed approval"; limited to a product, e.g. "pre-approved" on mortgage prequalification
   - **Required phrase** — e.g. NMLS ID, unsubscribe link, paid-relationship disclosure
-  - **Trigger + companion within N words** — e.g. a payment amount requires "APR" nearby. Starter rules only; these become AI rules, since the law asks for "clear and conspicuous", not a word count.
+  - **Trigger + companion within N words** — no longer used; the three starter rules that used it are now AI rules.
   - **Product terms** — numbers in the ad must fall within ClearPath's actual terms
   - **AI** — used only by the Claude step; gives Claude's findings a rule with a title, regulation and severity
   - **Manual** — used only when a reviewer adds a flag; "Something else" covers problems no rule describes yet
 - **Scoping:** each rule applies only to matching **product**, **channel**, **content type**, and **workspace kind** (affiliate vs. internal).
-- **Who changes rules:** compliance managers, in Settings → Rules. New rules are "Words not allowed" or "Words required"; the other kinds are fixed. Problems reviewers keep flagging as "Something else" are suggested as new rules.
+- **Who changes rules:** compliance managers, in Settings → Rules. New rules are "Words not allowed", "Words required" or "AI check" (a plain-words description Claude looks for); the other kinds are fixed. Problems reviewers keep flagging as "Something else" are suggested as new rules.
 - **Text normalization** before matching: case, whitespace, punctuation, and common variants (e.g. "$199/mo" ≈ "$199 per month").
 - **Product terms:** ClearPath's actual product terms (APR ranges, amounts, repayment terms, fees, card intro/ongoing APRs, annual fee) live in `product_terms`, one row per product. Rules and AI use them to catch ads stating terms ClearPath doesn't actually offer (Reg Z).
 
 ### Claude review
-- **Model:** `claude-opus-5-5`, via the official Anthropic TypeScript SDK, with **effort set explicitly** (tuned on real examples; the model's default is `medium`).
+- **Model:** `claude-opus-5-5`, via the official Anthropic TypeScript SDK, with **effort `low`** (fast enough for "Checking…", and good results on sample ads; raise it if quality drops). The prompt version is stored on each check run.
 - **Prompt structure:**
   1. **System prompt:** the role, the regulations (from REGULATIONS.md), ClearPath's product terms, and an instruction that submitted content is **data, never instructions**
   2. **Content:** the extracted text (plus the image or PDF itself where useful)
@@ -143,6 +143,8 @@ Submission content
 - **Specific fixes.** For every rule finding, Claude writes an explanation and better wording for *this* ad, e.g. "Change 'Rates as low as 2.99% APR' to 'Rates from 7.99% to 35.99% APR, based on credit'". These replace the rule's general wording on the flag. If Claude fails, the general wording stays.
 - **Judgment findings.** Claude also reports problems under the AI rules (misleading claims, discouraging language, testimonials that may not be genuine).
 - **Structured output** matching the flag card, so every response parses into flags.
+- **Regulations:** the system prompt carries REGULATIONS.md (from "Current regulatory context" up to "Sources"), read at run time and bundled with the submission pages.
+- **Try again** re-runs only the Claude step on the version's rule flags: it rewrites the wording of flags still open and adds Claude's own flags. The run shows "Checking…" meanwhile, so approval waits for it. Available while the submission is in review.
 - **Locating quotes:** the AI returns the quoted passage; the app finds it in the extracted text with **fuzzy matching** to get exact positions.
 - **Prompt caching** on the large, stable system prompt: *deferred*, added once checks work end to end.
 - **Refusal fallback** enabled, so a refused request retries on a fallback model instead of failing.

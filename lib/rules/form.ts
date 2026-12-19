@@ -7,10 +7,14 @@ export type WorkspaceKind = Enums["workspace_kind"]
 
 /**
  * Kinds a compliance manager can create in the app. The others are fixed: they can be renamed,
- * reworded or switched off, not rebuilt. "Needs wording nearby" judgments move to AI rules (step 7).
+ * reworded or switched off, not rebuilt. An AI rule has no words: its description is what the
+ * AI reads to decide what to flag.
  */
-export const EDITABLE_KINDS = ["banned_phrase", "required_phrase"] as const
+export const EDITABLE_KINDS = ["banned_phrase", "required_phrase", "ai"] as const
 export type EditableKind = (typeof EDITABLE_KINDS)[number]
+
+/** The kinds that are a list of words to look for. */
+export const WORD_KINDS = ["banned_phrase", "required_phrase"] as const satisfies readonly EditableKind[]
 
 /** Plain names for every kind, as the Rules tab shows them. */
 export const KIND_LABEL: Record<RuleKind, string> = {
@@ -39,10 +43,10 @@ export type RuleDraft = {
   regulation: string
   citation: string
   severity: Severity
-  /** What it checks; the default explanation on a flag. */
+  /** Word rules: the explanation on a flag. AI rules: what the AI looks for (it explains each flag itself). */
   description: string
   suggestedFix: string
-  /** The words to look for. */
+  /** The words to look for (word rules only; empty for AI rules). */
   phrases: string[]
   products: Enums["product"][]
   channels: Enums["channel"][]
@@ -106,6 +110,10 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 export const isEditableKind = (kind: string): kind is EditableKind =>
   (EDITABLE_KINDS as readonly string[]).includes(kind)
 
+/** True for rules made of a word list ("Words not allowed", "Words required"). */
+export const usesWords = (kind: string): kind is (typeof WORD_KINDS)[number] =>
+  (WORD_KINDS as readonly string[]).includes(kind)
+
 /**
  * A readable id from the title, e.g. "Promises no credit check" → PROMISES_NO_CREDIT_CHECK,
  * with _2, _3… when it's taken. Ids never change, so a renamed rule keeps its first id.
@@ -157,7 +165,8 @@ const pick = <T extends string>(v: unknown, allowed: readonly T[]) =>
 
 /**
  * Checks what the Add / Edit rule form sent. `fixedKind`: editing a rule whose kind can't be
- * edited here (product terms, AI, reviewer rules), so its kind and words aren't checked.
+ * edited here (product terms, reviewer rules), so its kind and words aren't checked. AI rules
+ * have no words, so any sent are dropped.
  */
 export function parseRuleDraft(input: unknown, { fixedKind = false } = {}): ParsedRule {
   const v = (input ?? {}) as Record<string, unknown>
@@ -181,7 +190,11 @@ export function parseRuleDraft(input: unknown, { fixedKind = false } = {}): Pars
   if (!SEVERITIES.includes(severity)) errors.severity = "Choose how serious it is."
 
   const description = str(v.description)
-  if (!description) errors.description = "Explain the problem; reviewers and writers see this on the flag."
+  if (!description)
+    errors.description =
+      kind === "ai"
+        ? "Say what the AI should look for."
+        : "Explain the problem; reviewers and writers see this on the flag."
   else if (description.length > RULE_TEXT_MAX) errors.description = `Keep this under ${RULE_TEXT_MAX} characters.`
 
   const suggestedFix = str(v.suggestedFix)
@@ -189,7 +202,8 @@ export function parseRuleDraft(input: unknown, { fixedKind = false } = {}): Pars
 
   const phrases = cleanList(strList(v.phrases))
 
-  if (!fixedKind && isEditableKind(kind)) {
+  const words = !fixedKind && usesWords(kind)
+  if (words) {
     if (phrases.length === 0) errors.phrases = "Add at least one word or phrase."
     else if (phrases.length > PHRASES_MAX) errors.phrases = `Use at most ${PHRASES_MAX}.`
     else if (phrases.some((p) => p.length > PHRASE_MAX)) errors.phrases = `Keep each one under ${PHRASE_MAX} characters.`
@@ -199,18 +213,17 @@ export function parseRuleDraft(input: unknown, { fixedKind = false } = {}): Pars
   const sourceFlagIds = [...new Set(strList(v.sourceFlagIds))].filter((id) => UUID.test(id))
 
   if (Object.keys(errors).length > 0) return { ok: false, errors }
-  const editable = isEditableKind(kind)
   return {
     ok: true,
     draft: {
-      kind: editable ? kind : "banned_phrase",
+      kind: isEditableKind(kind) ? kind : "banned_phrase",
       title,
       regulation,
       citation,
       severity,
       description,
       suggestedFix,
-      phrases: editable ? phrases : [],
+      phrases: words ? phrases : [],
       products: pick(v.products, PRODUCTS),
       channels: pick(v.channels, CHANNELS),
       workspaceKinds: pick(v.workspaceKinds, WORKSPACE_KINDS),
@@ -220,8 +233,8 @@ export function parseRuleDraft(input: unknown, { fixedKind = false } = {}): Pars
 }
 
 /** The `rules.params` for a draft, in the shape the database checks. */
-export function draftParams(draft: RuleDraft) {
-  return { phrases: draft.phrases }
+export function draftParams(draft: RuleDraft): { phrases: string[] } | Record<string, never> {
+  return usesWords(draft.kind) ? { phrases: draft.phrases } : {}
 }
 
 // ---------------------------------------------------------------------------

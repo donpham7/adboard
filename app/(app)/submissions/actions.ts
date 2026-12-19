@@ -5,7 +5,7 @@ import { redirect } from "next/navigation"
 
 import { recordAudit } from "@/lib/audit"
 import { findingsToFlags, type FlagView, type RuleInfo } from "@/lib/checks/flag-view"
-import { checkDraftWithRules, checkVersionWithRules } from "@/lib/checks/rules-check"
+import { checkDraftCopy, checkVersion, retryAiCheck } from "@/lib/checks/pipeline"
 import { canCreateSubmissions } from "@/lib/auth/roles"
 import { getCurrentUser } from "@/lib/auth/session"
 import { emptyDoc, isEmptyDoc, isRichTextDoc } from "@/lib/rich-text/doc"
@@ -163,19 +163,20 @@ export async function submitDraft(
     metadata: { version_number: version?.version_number ?? null, note: parsedNote.note },
   })
 
-  // Stage 1: the rules run right away, so reviewers open it with flags already in place.
-  await checkVersionWithRules(submissionId, versionId)
+  // The whole check (rules, then Claude) runs before this returns, so reviewers open it with
+  // every flag in place.
+  await checkVersion(submissionId, versionId)
 
   refresh()
   return { ok: true }
 }
 
 export type DraftCheckResult =
-  | { ok: true; flags: FlagView[]; checkedAt: string }
+  | { ok: true; flags: FlagView[]; checkedAt: string; aiFinished: boolean }
   | { ok: false; error: string }
 
 /**
- * "Check for issues": runs the rules on the draft as it is now. Only a preview for the
+ * "Check for issues": runs the whole check (rules and Claude) on the draft as it is now. Only a preview for the
  * person writing it; nothing is flagged or audited.
  */
 export async function checkDraft(submissionId: string, doc: unknown): Promise<DraftCheckResult> {
@@ -194,17 +195,44 @@ export async function checkDraft(submissionId: string, doc: unknown): Promise<Dr
   if (!isEditable(submission.status)) return { ok: false, error: "This was sent for review, so there’s nothing to check here." }
 
   try {
-    const { findings, checkedAt } = await checkDraftWithRules(submissionId, doc)
+    const { findings, checkedAt, aiFinished } = await checkDraftCopy(submissionId, doc)
     const ids = [...new Set(findings.map((f) => f.ruleId))]
     const { data: rules } = ids.length
       ? await supabase.from("rules").select("id, title, severity, regulation, citation").in("id", ids)
       : { data: [] as RuleInfo[] }
     const byId = new Map((rules ?? []).map((r) => [r.id, r]))
-    return { ok: true, flags: findingsToFlags(findings, byId), checkedAt }
+    return { ok: true, flags: findingsToFlags(findings, byId), checkedAt, aiFinished }
   } catch (error) {
     console.error("draft check failed", submissionId, error)
     return { ok: false, error: "Couldn’t check it just now. Try again." }
   }
+}
+
+export type RetryResult = { ok: true } | { ok: false; error: string }
+
+/**
+ * "Try again" when the AI check didn't finish. Anyone who can see the submission can ask,
+ * while it's in review.
+ */
+export async function retryAiCheckAction(submissionId: string, versionId: string): Promise<RetryResult> {
+  const user = await getCurrentUser()
+  if (!isUuid(submissionId) || !isUuid(versionId)) return { ok: false, error: "This can’t be found." }
+
+  const supabase = await createClient()
+  const { data: submission } = await supabase
+    .from("submissions")
+    .select("status, current_version_id")
+    .eq("id", submissionId)
+    .maybeSingle()
+  if (!submission) return { ok: false, error: "This can’t be found." }
+  if (submission.status !== "in_review" || submission.current_version_id !== versionId) {
+    return { ok: false, error: "This version isn’t in review any more." }
+  }
+
+  const outcome = await retryAiCheck(submissionId, versionId, user.id)
+  refresh()
+  if (outcome === "failed") return { ok: false, error: "The AI check didn’t finish again. Try again in a few minutes." }
+  return { ok: true }
 }
 
 export type DeleteResult = { ok: false; error: string }
