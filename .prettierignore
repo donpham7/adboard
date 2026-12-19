@@ -1,0 +1,7 @@
+.next
+node_modules
+coverage
+pnpm-lock.yaml
+supabase
+lib/supabase/database.types.ts
+*.md

@@ -1,0 +1,259 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+
+/* Light mode only. Keeps `dark:` utilities in shadcn components inert (no
+   `.dark` class is ever applied) instead of following the OS setting. */
+@custom-variant dark (&:is(.dark *));
+
+/* Design tokens come from design/tokens.css (the final design). Keep the two in step. */
+
+/* shadcn/ui color mappings */
+@theme inline {
+  --font-sans: var(--font-geist), ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-heading: var(--font-sans);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+}
+
+:root {
+  /* ---- shadcn/ui base theme ---- */
+  --radius: 0.5rem; /* = radius-lg (8px). Prefer the explicit --radius-* below. */
+  --background: oklch(97.6% 0 0);  /* App canvas behind panels: the strip around the content pane and flags panel, page background of queue, dashboard and settings. */
+  --foreground: oklch(21.0% 0.006 285.9);  /* Primary text and icons on background, card, popover, muted, sidebar, selected and every highlight tint (≥11:1 on all of them). */
+  --card: oklch(100.0% 0 0);  /* Raised surfaces: content pane, flag cards, queue table, modals' body, inputs. */
+  --card-foreground: var(--foreground);  /* Text on card. Same as foreground; kept for shadcn/ui parity. */
+  --popover: oklch(100.0% 0 0);  /* Menus, version dropdown, notifications popover, ⌘K palette. */
+  --popover-foreground: var(--foreground);  /* Text on popover. */
+  --primary: oklch(27.1% 0.009 285.8);  /* Graphite accent. The one filled button per view (Approve, Submit, Save), current nav item marker, selected flag outline, switch-on track. White text on it is 14:1. */
+  --primary-foreground: oklch(98.5% 0 0);  /* Text and icons on primary and primary-hover. */
+  --secondary: oklch(95.3% 0.003 286.3);  /* Fill of secondary buttons (Request changes, Compare, Cancel) and segmented-control track. */
+  --secondary-foreground: var(--foreground);  /* Text on secondary. */
+  --muted: oklch(95.9% 0.003 286.3);  /* Quiet wells: thread composer, citation chips, skeleton base, table header row. */
+  --muted-foreground: oklch(48.9% 0.016 285.8);  /* Secondary text: metadata, timestamps, column headers, placeholder, helper text. Reads ≥5.1:1 on card, background, muted, secondary, sidebar and sidebar-accent. */
+  --accent: oklch(95.6% 0.003 286.3);  /* Hover fill for rows, menu items, ghost buttons. */
+  --accent-foreground: var(--foreground);  /* Text on accent. */
+  --destructive: oklch(55.1% 0.190 27.2); /* Destructive buttons (white text, 5.3:1) and destructive emphasis. */
+  --destructive-foreground: oklch(100% 0 0);
+  --border: oklch(92.0% 0.005 286.3);  /* Hairlines between panels, rows, card edges. Decorative separation only. */
+  --input: oklch(63.7% 0.015 286.0);  /* Borders of text inputs, selects and checkboxes — 3.4:1 on card, 3.2:1 on background, so controls are findable without color. */
+  --ring: oklch(27.1% 0.009 285.8);  /* Keyboard focus: 2px solid ring with a 2px card-colored gap (≥13:1 on every surface). */
+  --chart-1: oklch(45.3% 0.015 285.8); /* Report charts use one series color. */
+  --chart-2: oklch(30.8% 0.011 285.8);
+  --chart-3: oklch(65.0% 0.013 286.0);
+  --chart-4: oklch(62.0% 0.015 286.0);
+  --chart-5: oklch(92.0% 0.005 286.3);
+  --sidebar: oklch(96.5% 0.003 286.3);  /* App shell sidebar background. */
+  --sidebar-foreground: var(--foreground);  /* Nav item labels on sidebar and sidebar-accent. */
+  --sidebar-primary: oklch(27.1% 0.009 285.8);
+  --sidebar-primary-foreground: oklch(98.5% 0 0);
+  --sidebar-accent: oklch(92.9% 0.004 286.3);  /* Hover and current item fill in the sidebar. */
+  --sidebar-accent-foreground: oklch(21.0% 0.006 285.9);
+  --sidebar-border: oklch(92.0% 0.005 286.3);  /* Sidebar right edge and section dividers. */
+  --sidebar-ring: oklch(27.1% 0.009 285.8);
+
+  /* ---- Adboard extras: surfaces and text ---- */
+  --primary-hover: oklch(35.1% 0.012 285.8);  /* Hover and pressed fill for primary buttons. */
+  --subtle-foreground: oklch(62.0% 0.015 286.0);  /* Non-text marks only: inactive icons, tree chevrons, dividers in breadcrumbs. 3.3:1 on sidebar, 3.6:1 on card — never body text. */
+  --selected: oklch(92.6% 0.007 286.3);  /* Selected row in queue / workspace lists, active menu item under keyboard focus, active saved view. */
+  --scrim: oklch(21.0% 0.006 285.9 / 32%);  /* Backdrop behind modals and the ⌘K palette. */
+
+  /* ---- Status and severity families: *-fg text/icons, *-bg tints, *-border, *-solid marks ---- */
+  --danger-fg: oklch(49.7% 0.177 29.5);  /* Text and icons for High severity, Rejected, Confirmed, Check failed. 5.9:1 on danger-bg, 6.6:1 on card. */
+  --danger-bg: oklch(96.0% 0.017 26.6);  /* Tint behind danger badges and the AI-failed / error banners. */
+  --danger-border: oklch(84.2% 0.063 25.8);  /* Border of danger badges and banners (decorative; meaning is carried by icon + word). */
+  --danger-solid: oklch(55.1% 0.190 27.2);  /* High-severity marks: highlight underline, numbered box on PDF/image, destructive button fill (white text 5.3:1). */
+  --warning-fg: oklch(47.9% 0.111 58.9);  /* Text and icons for Medium severity and Changes requested. 6.2:1 on warning-bg. */
+  --warning-bg: oklch(96.8% 0.024 79.7);  /* Tint behind warning badges and the approve-blocked notice. */
+  --warning-border: oklch(86.8% 0.072 79.7);  /* Border of warning badges and banners. */
+  --warning-solid: oklch(54.7% 0.124 61.4);  /* Medium-severity marks: highlight underline, numbered box. White numerals on it 5.1:1. */
+  --info-fg: oklch(45.8% 0.144 260.8);  /* Text and icons for Low severity, In review, check running. 6.5:1 on info-bg. */
+  --info-bg: oklch(96.0% 0.014 264.5);  /* Tint behind info badges and the check-running banner. */
+  --info-border: oklch(84.2% 0.052 267.0);  /* Border of info badges and banners. */
+  --info-solid: oklch(53.0% 0.155 263.2);  /* Low-severity marks: highlight underline, numbered box, the check-running progress bar. */
+  --success-fg: oklch(46.9% 0.104 154.5);  /* Text and icons for Approved, Resolved, Check done. 5.8:1 on success-bg. */
+  --success-bg: oklch(95.9% 0.016 160.6);  /* Tint behind success badges and toasts. */
+  --success-border: oklch(85.9% 0.053 158.7);  /* Border of success badges. */
+  --success-solid: oklch(51.0% 0.109 155.3);  /* Approve-confirmed toast icon, approval-rate bars. White text on it 5.4:1. */
+  /* Severity maps onto the families: high = danger, medium = warning, low = info. */
+  --severity-high-fg: var(--danger-fg);     --severity-high-bg: var(--danger-bg);     --severity-high-solid: var(--danger-solid);
+  --severity-medium-fg: var(--warning-fg);  --severity-medium-bg: var(--warning-bg);  --severity-medium-solid: var(--warning-solid);
+  --severity-low-fg: var(--info-fg);        --severity-low-bg: var(--info-bg);        --severity-low-solid: var(--info-solid);
+  /* Submission status (icon + word always; see DESIGN.md). */
+  --status-draft-fg: var(--muted-foreground);       --status-draft-bg: var(--muted);
+  --status-in-review-fg: var(--info-fg);            --status-in-review-bg: var(--info-bg);
+  --status-changes-requested-fg: var(--warning-fg); --status-changes-requested-bg: var(--warning-bg);
+  --status-approved-fg: var(--success-fg);          --status-approved-bg: var(--success-bg);
+  --status-rejected-fg: var(--danger-fg);           --status-rejected-bg: var(--danger-bg);
+  --status-withdrawn-fg: var(--muted-foreground);   --status-withdrawn-bg: var(--muted);
+
+  /* ---- Flag highlights on text, and compare (diff) ---- */
+  --highlight-high: oklch(93.0% 0.029 25.6);  /* Background of content text flagged High. Paired with a 2px danger-solid underline and a numbered marker. */
+  --highlight-high-active: oklch(86.7% 0.056 26.5);  /* The same highlight while its flag is selected or hovered. */
+  --highlight-medium: oklch(94.0% 0.047 82.7);  /* Background of content text flagged Medium, with a 2px warning-solid underline. */
+  --highlight-medium-active: oklch(88.4% 0.083 81.3);  /* The same highlight while its flag is selected or hovered. */
+  --highlight-low: oklch(92.9% 0.025 263.3);  /* Background of content text flagged Low, with a 2px info-solid underline. */
+  --highlight-low-active: oklch(86.5% 0.048 264.3);  /* The same highlight while its flag is selected or hovered. */
+  --highlight-muted: oklch(94.4% 0.004 286.3);  /* Text whose flag is Dismissed, Resolved or Outdated, when 'show closed' is on: dotted subtle underline, no severity color. */
+  --diff-del-bg: oklch(93.4% 0.027 26.2);  /* Removed text in version Compare. Always struck through as well. */
+  --diff-del-fg: oklch(45.4% 0.163 29.5);  /* Removed text color on diff-del-bg (6.5:1). */
+  --diff-ins-bg: oklch(94.4% 0.026 158.2);  /* Inserted text in version Compare. Always underlined as well. */
+  --diff-ins-fg: oklch(42.2% 0.093 154.6);  /* Inserted text color on diff-ins-bg (6.9:1). */
+
+  /* ---- Charts ---- */
+  --chart: oklch(45.3% 0.015 285.8);  /* Bars and columns in report charts (one series, one color). 7.4:1 on card. */
+  --chart-hover: oklch(30.8% 0.011 285.8);  /* A hovered or focused bar or column. */
+  --chart-muted: oklch(65.0% 0.013 286.0);  /* A bar that is different in kind, such as Unassigned among reviewers. 3.3:1 on card, enough for a graphic. */
+
+
+  /* ---- Spacing, radius, size ---- */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-12: 48px;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-xl: 12px;
+  --radius-full: 9999px;
+  --control-sm: 28px;
+  --control-md: 32px;
+  --row-height: 40px;
+  --header-height: 52px;
+  --sidebar-width: 240px;
+  --flags-panel-width: 400px;
+  --content-measure: 680px;
+  --icon-sm: 14px;
+  --icon-md: 16px;
+
+  /* ---- Elevation (only things that float get shadows) ---- */
+  --shadow-xs: 0 1px 2px oklch(21.6% 0.006 285.9 / 5%);
+  --shadow-sm: 0 1px 3px oklch(21.6% 0.006 285.9 / 8%), 0 1px 2px oklch(21.6% 0.006 285.9 / 4%);
+  --shadow-popover: 0 0 0 1px oklch(21.6% 0.006 285.9 / 6%), 0 6px 20px -4px oklch(21.6% 0.006 285.9 / 14%);
+  --shadow-modal: 0 0 0 1px oklch(21.6% 0.006 285.9 / 6%), 0 20px 56px -12px oklch(21.6% 0.006 285.9 / 28%);
+
+  /* ---- Motion ---- */
+  --duration-instant: 80ms;
+  --duration-fast: 140ms;
+  --duration-base: 200ms;
+  --duration-slow: 1400ms;
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
+  --ease-in: cubic-bezier(0.4, 0, 1, 1);
+
+  /* ---- Layering ---- */
+  --z-sticky: 10;
+  --z-popover: 40;
+  --z-modal: 50;
+  --z-toast: 60;
+}
+
+/* Adboard extras as utilities: bg-danger-bg, text-danger-fg, shadow-popover, rounded-md, ease-out ... */
+@theme inline {
+  --color-primary-hover: var(--primary-hover);
+  --color-subtle-foreground: var(--subtle-foreground);
+  --color-selected: var(--selected);
+  --color-scrim: var(--scrim);
+  --color-chart: var(--chart);
+  --color-chart-hover: var(--chart-hover);
+  --color-chart-muted: var(--chart-muted);
+  --color-danger-fg: var(--danger-fg);
+  --color-danger-bg: var(--danger-bg);
+  --color-danger-border: var(--danger-border);
+  --color-danger-solid: var(--danger-solid);
+  --color-warning-fg: var(--warning-fg);
+  --color-warning-bg: var(--warning-bg);
+  --color-warning-border: var(--warning-border);
+  --color-warning-solid: var(--warning-solid);
+  --color-info-fg: var(--info-fg);
+  --color-info-bg: var(--info-bg);
+  --color-info-border: var(--info-border);
+  --color-info-solid: var(--info-solid);
+  --color-success-fg: var(--success-fg);
+  --color-success-bg: var(--success-bg);
+  --color-success-border: var(--success-border);
+  --color-success-solid: var(--success-solid);
+  --color-highlight-high: var(--highlight-high);
+  --color-highlight-high-active: var(--highlight-high-active);
+  --color-highlight-medium: var(--highlight-medium);
+  --color-highlight-medium-active: var(--highlight-medium-active);
+  --color-highlight-low: var(--highlight-low);
+  --color-highlight-low-active: var(--highlight-low-active);
+  --color-highlight-muted: var(--highlight-muted);
+  --color-diff-del-bg: var(--diff-del-bg);
+  --color-diff-del-fg: var(--diff-del-fg);
+  --color-diff-ins-bg: var(--diff-ins-bg);
+  --color-diff-ins-fg: var(--diff-ins-fg);
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-xl: 12px;
+  --radius-full: 9999px;
+  --shadow-xs: 0 1px 2px rgba(24, 24, 27, 0.05);
+  --shadow-sm: 0 1px 3px rgba(24, 24, 27, 0.08), 0 1px 2px rgba(24, 24, 27, 0.04);
+  --shadow-popover: 0 0 0 1px rgba(24, 24, 27, 0.06), 0 6px 20px -4px rgba(24, 24, 27, 0.14);
+  --shadow-modal: 0 0 0 1px rgba(24, 24, 27, 0.06), 0 20px 56px -12px rgba(24, 24, 27, 0.28);
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
+  --ease-in: cubic-bezier(0.4, 0, 1, 1);
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  html {
+    @apply font-sans;
+  }
+  body {
+    @apply bg-background text-foreground antialiased;
+    font-size: 13px;
+    line-height: 18px;
+  }
+  /* Keyboard focus: 2px solid ring with a 2px gap, on every interactive element. */
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}
